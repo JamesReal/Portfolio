@@ -99,20 +99,20 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="At Oracle Responsys I used SQL to select audiences and built automated campaigns. This fictional reorder journey shows the checks I’d run before launch."
-      simulatedBadge="Simulated email service · No real email sent"
+      experienceNote="I used SQL to select campaign audiences and checked personalization, exclusions and links before launch. Find the issues in this sample before sending it."
+      simulatedBadge="Simulated campaign · No real email sent"
       howItWorks={{
         logic: [
-          'Segment builder filters the 200 synthetic accounts and always removes suppressed contacts before calculating sendable volume.',
+          'Segment builder filters the 200 synthetic accounts and removes suppressed contacts before calculating sendable volume.',
           'QA gate blocks simulated sends until missing personalization fallbacks, valid https:// CTA URL, and unsubscribe footer all pass.',
-          'Changing any segment or QA input invalidates prior simulated send results so stale metrics never linger.',
+          'Changing any segment or QA input clears prior simulated send results so stale counts never linger.',
         ],
         assumptions: [
           'Mock URL rules check https:// syntax and flag known test URLs (like "broken-link" or localhost) instead of issuing live HTTP requests.',
-          'Simulated A/B results are illustrative only — no winner is claimed.',
+          'Open and click totals come from fixed sample rates split 50/50 across variants.',
         ],
         limits: [
-          'Zero external SMTP or marketing API connections; no real emails are ever sent.',
+          'No external SMTP or marketing API connections; zero real emails are ever sent.',
         ],
       }}
     >
@@ -273,7 +273,9 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
             <div className="text-[#9eb1bf] border-b border-[#4a6172]/30 pb-2">
               Sample recipient: <span className="text-[#e8eef2]">{sampleContact.accountName}</span>
               {!sampleContact.contactFirstName.trim() && (
-                <span className="block text-[10px] text-[#ffc65c] mt-0.5">Missing first_name in record — tests fallback value</span>
+                <span className="block text-[10px] text-[#ffc65c] mt-0.5 font-mono">
+                  Before fallback: &ldquo;Hi [MISSING],&rdquo; → After: &ldquo;Hi {firstNameFallback.trim() || '[MISSING]'},&rdquo;
+                </span>
               )}
             </div>
             <p className="text-[#e8eef2]">
@@ -344,12 +346,12 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
         <section className="bg-[#17232e] border border-[#7fd6c2]/60 rounded-lg p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#e8eef2]">
-              Illustrative Simulated A/B Results (No winner claimed · No real email sent)
+              Simulated A/B Results
             </h2>
             {sentSnapshot.smallSample ? (
-              <StatusLabel tone="warn" label="Small sample flag (< 100 contacts) — directional only" />
+              <StatusLabel tone="warn" label="Small sample (< 100 contacts) — directional only" />
             ) : (
-              <StatusLabel tone="ok" label={`${sentSnapshot.sentCount} simulated sends · ${sentSnapshot.suppressedCount} suppressed excluded`} />
+              <StatusLabel tone="ok" label={`${sentSnapshot.sentCount} sends · ${sentSnapshot.suppressedCount} suppressed excluded`} />
             )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm tabular-nums">
@@ -358,16 +360,17 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
               <div className="font-display text-xl text-[#e8eef2]">
                 {sentSnapshot.variantA.sent} sent · {sentSnapshot.variantA.opens} opens · {sentSnapshot.variantA.clicks} clicks
               </div>
-              <div className="text-xs font-mono text-[#9eb1bf]">Illustrative simulation only</div>
             </div>
             <div className="bg-[#0e171f] border border-[#4a6172]/50 rounded-md p-4 space-y-1">
               <div className="text-xs text-[#9eb1bf]">Variant B · Direct reorder CTA</div>
               <div className="font-display text-xl text-[#e8eef2]">
                 {sentSnapshot.variantB.sent} sent · {sentSnapshot.variantB.opens} opens · {sentSnapshot.variantB.clicks} clicks
               </div>
-              <div className="text-xs font-mono text-[#9eb1bf]">Illustrative simulation only (no winner claimed)</div>
             </div>
           </div>
+          <p className="text-xs text-[#9eb1bf]">
+            Why no winner? A difference of {Math.abs(sentSnapshot.variantB.clicks - sentSnapshot.variantA.clicks)} clicks across {sentSnapshot.sentCount} contacts is well within random variation — too small to pick a winner with confidence.
+          </p>
         </section>
       )}
     </ModuleShell>

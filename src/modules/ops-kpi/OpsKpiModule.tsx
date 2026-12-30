@@ -3,7 +3,7 @@ import { Code2 } from 'lucide-react';
 import { ModuleShell, type ShellTab } from '../../components/ModuleShell.tsx';
 import { PORTFOLIO_MODULES } from '../../data/modules.ts';
 import { SHARED_DATASET } from '../../data/seed.ts';
-import { computeOpsKpis } from '../../lib/core.ts';
+import { KPI_CUTOFF_DAY, computeOpsKpis } from '../../lib/core.ts';
 
 interface OpsKpiModuleProps {
   onBackToPortfolio: () => void;
@@ -40,11 +40,12 @@ export function OpsKpiModule({ onBackToPortfolio }: OpsKpiModuleProps) {
     [daysWindow, productId, tankId],
   );
 
-  // Build weekly volume trend sorted numerically by weekIndex (never lexical label sort!)
+  // Build weekly volume trend sorted numerically by weekIndex (completed batches through cutoff)
+  const intervalEnd = KPI_CUTOFF_DAY + 1;
+  const minDay = Math.max(0, intervalEnd - daysWindow);
   const weeklyTrend = useMemo(() => {
-    const minDay = 90 - daysWindow;
     const buckets = new Map<number, { planned: number; actual: number; count: number }>();
-    for (const b of summary.filteredBatches) {
+    for (const b of summary.completedBatches) {
       const weekNum = Math.max(1, Math.floor((Math.max(b.endDay, minDay) - minDay) / 7) + 1);
       const prev = buckets.get(weekNum) ?? { planned: 0, actual: 0, count: 0 };
       buckets.set(weekNum, {
@@ -56,18 +57,17 @@ export function OpsKpiModule({ onBackToPortfolio }: OpsKpiModuleProps) {
     return Array.from(buckets.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([weekNum, info]) => ({ weekNum, week: `W${weekNum}`, ...info }));
-  }, [summary.filteredBatches, daysWindow]);
+  }, [summary.completedBatches, minDay]);
 
-  const minDay = 90 - daysWindow;
   const whereClauses = [
-    `b.end_day >= ${minDay}`,
+    `b.end_day >= ${minDay} AND b.start_day <= ${KPI_CUTOFF_DAY}`,
     productId !== 'ALL' ? `b.product_id = '${productId}'` : null,
     tankId !== 'ALL' ? `b.tank_id = '${tankId}'` : null,
   ].filter(Boolean);
   const whereSql = whereClauses.join('\n  AND ');
 
-  // JR-04: Pre-aggregate downtime to 1 row per batch BEFORE joining batches so sums/counts never fan out!
-  const kpiSql = `-- PostgreSQL dialect · Illustrative query matching browser calculation
+  // R2-03: Separate completed yield, due delivery attainment, and WIP; pre-aggregate downtime per batch
+  const kpiSql = `-- PostgreSQL dialect · Illustrative query anchored to cutoff day ${KPI_CUTOFF_DAY} (${SHARED_DATASET.endDate})
 WITH filtered_batches AS (
   SELECT b.*
   FROM batches b
@@ -79,17 +79,27 @@ downtime_per_batch AS (
     SUM(e.duration_hours) AS downtime_hours
   FROM events e
   WHERE e.event_type = 'Downtime'
+    AND e.event_day BETWEEN ${minDay} AND ${KPI_CUTOFF_DAY}
   GROUP BY e.batch_id
 )
 SELECT
-  ROUND(100.0 * SUM(b.actual_volume_bbl) / NULLIF(SUM(b.planned_volume_bbl), 0), 1) AS yield_pct,
-  ROUND(100.0 * SUM(CASE WHEN b.on_schedule THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS attainment_pct,
+  ROUND(
+    100.0 * SUM(b.actual_volume_bbl) FILTER (WHERE b.status IN ('Completed', 'Delayed') AND b.end_day <= ${KPI_CUTOFF_DAY})
+    / NULLIF(SUM(b.planned_volume_bbl) FILTER (WHERE b.status IN ('Completed', 'Delayed') AND b.end_day <= ${KPI_CUTOFF_DAY}), 0),
+    1
+  ) AS finished_yield_pct,
+  ROUND(
+    100.0 * SUM(CASE WHEN b.end_day <= ${KPI_CUTOFF_DAY} AND b.status IN ('Completed', 'Delayed') AND b.on_schedule THEN 1 ELSE 0 END)
+    / NULLIF(COUNT(*) FILTER (WHERE b.end_day <= ${KPI_CUTOFF_DAY}), 0),
+    1
+  ) AS due_attainment_pct,
+  COUNT(*) FILTER (WHERE b.status IN ('In Progress', 'Planned') OR b.end_day > ${KPI_CUTOFF_DAY}) AS wip_batches,
   ROUND(SUM(COALESCE(d.downtime_hours, 0)), 1) AS downtime_hours
 FROM filtered_batches b
 LEFT JOIN downtime_per_batch d ON d.batch_id = b.batch_id;`;
 
-  // JR-05: Sort numerically by week_num, format 'W' label last!
-  const trendSql = `-- PostgreSQL dialect · Illustrative query (numeric week_num prevents W10 before W2)
+  // Sort numerically by week_num, format 'W' label last (completed batches through cutoff)
+  const trendSql = `-- PostgreSQL dialect · Illustrative query (completed batches through ${SHARED_DATASET.endDate})
 SELECT
   'W' || week_num AS week_label,
   ROUND(SUM(planned_volume_bbl), 1) AS planned_bbl,
@@ -101,6 +111,8 @@ FROM (
     b.actual_volume_bbl
   FROM batches b
   WHERE ${whereSql}
+    AND b.status IN ('Completed', 'Delayed')
+    AND b.end_day <= ${KPI_CUTOFF_DAY}
 ) t
 GROUP BY week_num
 ORDER BY week_num ASC;`;
@@ -115,6 +127,7 @@ WITH by_cause AS (
   FROM events e
   JOIN batches b ON b.batch_id = e.batch_id
   WHERE e.event_type = 'Downtime'
+    AND e.event_day BETWEEN ${minDay} AND ${KPI_CUTOFF_DAY}
     AND ${whereSql}
   GROUP BY e.category
 )
@@ -143,17 +156,17 @@ ORDER BY downtime_hours DESC, category ASC;`;
       experienceNote={`Window anchored to synthetic end date ${SHARED_DATASET.endDate}. SQL illustrates browser calculations (PostgreSQL dialect; not executed against a database).`}
       howItWorks={{
         logic: [
-          'Downtime events are pre-aggregated to one row per batch inside a CTE before joining to batches, preventing one-to-many fan-out double-counting.',
-          'Weekly trend groups and orders by integer `week_num` so W9 always precedes W10.',
-          'Pareto cumulative % uses a running window sum across sorted cause hours.',
-          'The "What I’d do next" panel evaluates rules against the filtered Pareto; empty selections show no recommendation.',
+          `Finished yield counts only batches completed on or before ${SHARED_DATASET.endDate} (day ${KPI_CUTOFF_DAY}). Open or future batches show as work in progress (WIP) and never inflate yield or attainment.`,
+          'Schedule attainment counts batches due by the cutoff date; overdue unfinished batches count as misses, and selections with zero due batches show N/A.',
+          'Downtime events are pre-aggregated per batch inside a CTE before joining to batches, preventing fan-out double-counting.',
+          'Tank utilization clips every batch interval to the selected window ending on the cutoff date.',
         ],
         assumptions: [
-          `Last ${daysWindow}d counts back from the synthetic dataset end date (${SHARED_DATASET.endDate}).`,
-          'Batch ledger rows reconcile directly to headline Planned and Actual barrel totals.',
+          `Last ${daysWindow}d counts back from the synthetic dataset cutoff date (${SHARED_DATASET.endDate}).`,
+          'Completed batch rows reconcile directly to headline Planned and Actual barrel totals.',
         ],
         limits: [
-          'SQL snippets are illustrative documentation matching the TypeScript calculation; they do not execute against a live database.',
+          'SQL snippets are illustrative documentation matching the browser calculation (PostgreSQL dialect); they do not execute against a live database.',
         ],
       }}
     >
@@ -214,12 +227,14 @@ ORDER BY downtime_hours DESC, category ASC;`;
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
-          <div className="text-xs text-[#9eb1bf]">Yield</div>
+          <div className="text-xs text-[#9eb1bf]">Finished yield</div>
           <div className="font-display text-3xl font-semibold text-[#7fd6c2] tabular-nums">
-            {summary.yieldPct.toFixed(1)}%
+            {summary.yieldPct !== null ? `${summary.yieldPct.toFixed(1)}%` : 'N/A'}
           </div>
           <div className="text-[11px] font-mono text-[#9eb1bf] tabular-nums">
-            {summary.totalActualBbl.toLocaleString()} / {summary.totalPlannedBbl.toLocaleString()} bbl
+            {summary.completedBatches.length === 0
+              ? `0 completed · ${summary.wipBatches.length} in progress`
+              : `${summary.totalActualBbl.toLocaleString()} / ${summary.totalPlannedBbl.toLocaleString()} bbl (${summary.completedBatches.length} ${summary.completedBatches.length === 1 ? 'batch' : 'batches'})`}
           </div>
         </div>
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
@@ -228,28 +243,37 @@ ORDER BY downtime_hours DESC, category ASC;`;
             {summary.totalDowntimeHours.toFixed(1)} hrs
           </div>
           <div className="text-[11px] font-mono text-[#9eb1bf] tabular-nums">
-            pre-aggregated · {summary.downtimeEvents.length} events
+            pre-aggregated · {summary.downtimeEvents.length} {summary.downtimeEvents.length === 1 ? 'event' : 'events'}
           </div>
         </div>
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
-          <div className="text-xs text-[#9eb1bf]">Schedule attainment</div>
+          <div className="text-xs text-[#9eb1bf]">Schedule attainment (due ≤ Dec 29)</div>
           <div className="font-display text-3xl font-semibold text-[#e8eef2] tabular-nums">
-            {summary.scheduleAttainmentPct.toFixed(1)}%
+            {summary.scheduleAttainmentPct !== null ? `${summary.scheduleAttainmentPct.toFixed(1)}%` : 'N/A'}
           </div>
           <div className="text-[11px] font-mono text-[#9eb1bf] tabular-nums">
-            1 row per batch · {summary.filteredBatches.length} batches
+            {summary.dueBatches.length === 0
+              ? `0 due · ${summary.wipBatches.length} open (future)`
+              : `${summary.onScheduleCount} / ${summary.dueBatches.length} due ${summary.dueBatches.length === 1 ? 'batch' : 'batches'}${summary.overdueOpenCount > 0 ? ` (${summary.overdueOpenCount} overdue)` : ''}`}
           </div>
         </div>
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
-          <div className="text-xs text-[#9eb1bf]">Tank utilization</div>
+          <div className="text-xs text-[#9eb1bf]">Tank utilization (clipped to cutoff)</div>
           <div className="font-display text-3xl font-semibold text-[#e8eef2] tabular-nums">
             {summary.tankUtilizationPct.toFixed(1)}%
           </div>
           <div className="text-[11px] font-mono text-[#9eb1bf] tabular-nums">
-            occupied / ({tankId === 'ALL' ? SHARED_DATASET.tanks.length : 1} × {daysWindow}d)
+            {summary.occupiedTankDays}d / ({tankId === 'ALL' ? SHARED_DATASET.tanks.length : 1} × {daysWindow}d)
           </div>
         </div>
       </div>
+
+      {summary.wipBatches.length > 0 && (
+        <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg px-4 py-2.5 text-xs text-[#9eb1bf]">
+          <strong className="text-[#e8eef2]">Work in progress (excluded from finished yield):</strong>{' '}
+          {summary.wipBatches.length} open {summary.wipBatches.length === 1 ? 'batch' : 'batches'} ({summary.wipBatches.map((b) => `${b.id} through ${b.endDate}`).join(', ')}).
+        </div>
+      )}
 
       {sqlKpiOpen && (
         <pre className="bg-[#0e171f] border border-[#4a6172]/60 rounded-lg p-4 text-xs font-mono text-[#7fd6c2] overflow-x-auto leading-relaxed">
@@ -275,7 +299,7 @@ ORDER BY downtime_hours DESC, category ASC;`;
             </button>
           </div>
           {weeklyTrend.length === 0 ? (
-            <p className="text-xs text-[#9eb1bf] py-12 text-center">No batches in current filter.</p>
+            <p className="text-xs text-[#9eb1bf] py-12 text-center">No completed batches through {SHARED_DATASET.endDate} in current filter.</p>
           ) : (
             <div className="overflow-x-auto">
               <svg viewBox="0 0 520 200" className="w-full h-auto min-w-[360px]" role="img" aria-label="Weekly planned versus actual barrel volume">
@@ -384,9 +408,11 @@ ORDER BY downtime_hours DESC, category ASC;`;
       {/* Underlying Batch Rows */}
       <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-[#4a6172]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-[#e8eef2]">Underlying Batch Rows ({summary.filteredBatches.length})</span>
+          <span className="font-medium text-[#e8eef2]">
+            Underlying Batch Rows ({summary.filteredBatches.length} {summary.filteredBatches.length === 1 ? 'batch' : 'batches'})
+          </span>
           <span className="font-mono tabular-nums text-[#9eb1bf]">
-            Reconciled totals: Planned {summary.totalPlannedBbl} bbl · Actual {summary.totalActualBbl} bbl
+            Completed totals: Planned {summary.totalPlannedBbl} bbl · Actual {summary.totalActualBbl} bbl
           </span>
         </div>
         <div className="overflow-x-auto max-h-[300px] overflow-y-auto">

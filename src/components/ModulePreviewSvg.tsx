@@ -15,55 +15,60 @@ export function ModulePreviewSvg({ id, alt }: ModulePreviewSvgProps) {
 
         {id === 'case-file' && (
           <g>
-            {/* 50% filled tank with commanded lower vs observed upper */}
+            {/* 50% filled tank comparing commanded lower vs observed upper without spoiling cause */}
             <rect x="34" y="22" width="54" height="102" rx="14" fill="#17232e" stroke="#4a6172" strokeWidth="1.5" />
             <rect x="38" y="76" width="46" height="44" rx="9" fill="#7fd6c2" fillOpacity="0.22" />
             <line x1="16" y1="44" x2="34" y2="44" stroke="#f08080" strokeWidth="2.5" />
             <line x1="16" y1="98" x2="34" y2="98" stroke="#7fd6c2" strokeWidth="2.5" strokeDasharray="3 2" />
-            <text x="100" y="42" fill="#f08080" fontSize="9" fontFamily="JetBrains Mono, monospace">OBSERVED: UPPER OPEN</text>
-            <text x="100" y="56" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">(above 50% / 60 bbl liquid)</text>
-            <text x="100" y="96" fill="#7fd6c2" fontSize="9" fontFamily="JetBrains Mono, monospace">HMI + PLC: LOWER OPEN</text>
-            <text x="100" y="110" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">(reversed pneumatic lines)</text>
+            <text x="102" y="42" fill="#f08080" fontSize="9" fontFamily="JetBrains Mono, monospace">OBSERVED: UPPER</text>
+            <text x="102" y="56" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">above 50% / 60 bbl fill</text>
+            <text x="102" y="96" fill="#7fd6c2" fontSize="9" fontFamily="JetBrains Mono, monospace">HMI + PLC: LOWER</text>
+            <text x="102" y="110" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">commanded open</text>
             <text x="61" y="138" textAnchor="middle" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">FV-03 · 120 bbl</text>
           </g>
         )}
 
         {id === 'streamlit-1' && (
           <g>
-            {/* Two tank-to-brite assignments: short acid vs full caustic+acid */}
-            <rect x="20" y="28" width="128" height="40" rx="5" fill="#17232e" stroke="#7fd6c2" strokeWidth="1.2" />
-            <text x="30" y="44" fill="#e8eef2" fontSize="9" fontFamily="JetBrains Mono, monospace">FV-01 → BT-01 (same style)</text>
-            <rect x="30" y="52" width="52" height="8" rx="2" fill="#7fd6c2" />
-            <text x="88" y="60" fill="#7fd6c2" fontSize="8" fontFamily="JetBrains Mono, monospace">Short acid clean</text>
+            {/* Two cleanly spaced tank-to-brite assignments with zero overflow */}
+            <rect x="16" y="28" width="142" height="40" rx="5" fill="#17232e" stroke="#7fd6c2" strokeWidth="1.2" />
+            <text x="26" y="44" fill="#e8eef2" fontSize="8.5" fontFamily="JetBrains Mono, monospace">FV-01 → BT-01</text>
+            <rect x="26" y="52" width="44" height="8" rx="2" fill="#7fd6c2" />
+            <text x="76" y="59" fill="#7fd6c2" fontSize="7.5" fontFamily="JetBrains Mono, monospace">Short acid</text>
 
-            <rect x="20" y="82" width="128" height="40" rx="5" fill="#17232e" stroke="#ffc65c" strokeWidth="1.2" />
-            <text x="30" y="98" fill="#e8eef2" fontSize="9" fontFamily="JetBrains Mono, monospace">FV-02 → BT-02 (changeover)</text>
-            <rect x="30" y="106" width="84" height="8" rx="2" fill="#ffc65c" />
-            <text x="118" y="114" fill="#ffc65c" fontSize="8" fontFamily="JetBrains Mono, monospace">Full</text>
+            <rect x="16" y="82" width="142" height="40" rx="5" fill="#17232e" stroke="#ffc65c" strokeWidth="1.2" />
+            <text x="26" y="98" fill="#e8eef2" fontSize="8.5" fontFamily="JetBrains Mono, monospace">FV-02 → BT-02</text>
+            <rect x="26" y="106" width="76" height="8" rx="2" fill="#ffc65c" />
+            <text x="108" y="113" fill="#ffc65c" fontSize="7.5" fontFamily="JetBrains Mono, monospace">Full CIP</text>
 
-            <rect x="166" y="28" width="134" height="94" rx="5" fill="#17232e" stroke="#4a6172" strokeOpacity="0.6" />
-            <text x="178" y="48" fill="#9eb1bf" fontSize="8.5" fontFamily="JetBrains Mono, monospace">DEMO RUN COMPARISON</text>
-            <text x="178" y="70" fill="#7fd6c2" fontSize="10" fontFamily="JetBrains Mono, monospace">18 h clean (-6 h)</text>
-            <text x="178" y="88" fill="#ffc65c" fontSize="10" fontFamily="JetBrains Mono, monospace">40 h wait (-29 h)</text>
-            <text x="178" y="108" fill="#9eb1bf" fontSize="7.5" fontFamily="JetBrains Mono, monospace">vs. first-come, first-served</text>
+            <rect x="172" y="28" width="132" height="94" rx="5" fill="#17232e" stroke="#4a6172" strokeOpacity="0.6" />
+            <text x="182" y="48" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">DEMO COMPARISON</text>
+            <text x="182" y="70" fill="#7fd6c2" fontSize="9.5" fontFamily="JetBrains Mono, monospace">18 h clean (-6 h)</text>
+            <text x="182" y="88" fill="#ffc65c" fontSize="9.5" fontFamily="JetBrains Mono, monospace">40 h wait (-29 h)</text>
+            <text x="182" y="108" fill="#9eb1bf" fontSize="7" fontFamily="JetBrains Mono, monospace">vs. first-come order</text>
           </g>
         )}
 
         {id === 'streamlit-2' && (
           <g>
+            {/* Three-week priority schedule matching the linked Streamlit demo (R2-08) */}
+            <text x="58" y="24" fill="#9eb1bf" fontSize="7.5" fontFamily="JetBrains Mono, monospace">WK 1</text>
+            <text x="142" y="24" fill="#9eb1bf" fontSize="7.5" fontFamily="JetBrains Mono, monospace">WK 2</text>
+            <text x="226" y="24" fill="#9eb1bf" fontSize="7.5" fontFamily="JetBrains Mono, monospace">WK 3</text>
             {[
-              { y: 26, label: 'FV-01 · Ranked #1', status: 'PREFER', c: '#7fd6c2', w: 118 },
-              { y: 60, label: 'FV-02 · Override ok', status: 'BACKUP', c: '#ffc65c', w: 92 },
-              { y: 94, label: 'FV-03 · Half-fill lock', status: 'EXCLUDE', c: '#f08080', w: 54 },
-            ].map((r) => (
-              <g key={r.label}>
-                <rect x="20" y={r.y} width="280" height="26" rx="4" fill="#17232e" stroke="#4a6172" strokeOpacity="0.5" />
-                <text x="30" y={r.y + 16} fill="#e8eef2" fontSize="8.5" fontFamily="JetBrains Mono, monospace">{r.label}</text>
-                <rect x="176" y={r.y + 9} width={r.w * 0.55} height="8" rx="2" fill={r.c} fillOpacity="0.85" />
-                <text x="292" y={r.y + 16} textAnchor="end" fill={r.c} fontSize="8" fontFamily="JetBrains Mono, monospace">{r.status}</text>
+              { y: 34, label: 'FV-01', bars: [{ x: 54, w: 92, c: '#7fd6c2' }, { x: 158, w: 118, c: '#ffc65c' }] },
+              { y: 64, label: 'FV-02', bars: [{ x: 64, w: 116, c: '#8faec4' }, { x: 192, w: 90, c: '#7fd6c2' }] },
+              { y: 94, label: 'FV-03', bars: [{ x: 54, w: 72, c: '#ffc65c' }, { x: 138, w: 108, c: '#e6a67e' }] },
+            ].map((row) => (
+              <g key={row.label}>
+                <text x="16" y={row.y + 13} fill="#e8eef2" fontSize="8" fontFamily="JetBrains Mono, monospace">{row.label}</text>
+                <rect x="52" y={row.y} width="250" height="20" rx="3" fill="#17232e" stroke="#4a6172" strokeOpacity="0.4" />
+                {row.bars.map((b, idx) => (
+                  <rect key={idx} x={b.x} y={row.y + 3} width={b.w} height="14" rx="2" fill={b.c} fillOpacity="0.88" />
+                ))}
               </g>
             ))}
-            <text x="20" y="138" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">NetSuite CSV export → ranked options (planner decides)</text>
+            <text x="16" y="138" fill="#9eb1bf" fontSize="7.8" fontFamily="JetBrains Mono, monospace">21-day demo: tank availability &amp; order priority</text>
           </g>
         )}
 

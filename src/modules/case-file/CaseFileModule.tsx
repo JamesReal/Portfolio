@@ -63,6 +63,7 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
   const [subTab, setSubTab] = useState<CaseSubTab>('ticket');
   const [fillPct, setFillPct] = useState<number>(50);
   const [fixApplied, setFixApplied] = useState<boolean>(false);
+  const [causeRevealed, setCauseRevealed] = useState<boolean>(false);
   const [walkthroughMode, setWalkthroughMode] = useState<boolean>(false);
   const [decisions, setDecisions] = useState<Record<string, HypothesisDecision>>({
     h1: 'unreviewed',
@@ -76,6 +77,7 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
     setSubTab('ticket');
     setFillPct(50);
     setFixApplied(false);
+    setCauseRevealed(false);
     setWalkthroughMode(false);
     setDecisions({
       h1: 'unreviewed',
@@ -118,21 +120,21 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="The HMI and PLC both said the lower valve was open. The beer stayed warm. I followed the signal out of the cabinet to see which jacket was actually cooling. (Ticket, dates, losses, and temperatures are fictionalized.)"
+      experienceNote="I traced the cooling command from the screen through the PLC to the pneumatic lines. A software update had removed the workaround for reversed connections. In this simulation, the repair restores the intended valve response."
       simulatedBadge="Simulated temperature trend"
       howItWorks={{
         logic: [
-          'HMI display and PLC output tags both agree on the commanded lower-jacket percentage.',
-          'Without the compensation/fix, physically reversed pneumatic air lines direct the lower command to the upper jacket actuator.',
-          'When fill level is ≤55% (60 bbl), the upper jacket sits above the liquid line and contributes negligible cooling. At 95% fill (114 bbl, representative full batch with headspace), the upper jacket is submerged and masks the fault.',
-          'I investigated and escalated the physical finding — controls engineering applied the PLC change and maintenance verified air-line routing.',
+          'HMI display and PLC output tags both agree on the commanded lower-jacket percentage (commanded open, not proof of physical valve movement).',
+          'In this simulation, unfixed pneumatic lines route the lower command to the upper jacket actuator.',
+          'At ≤55% fill (66 bbl model threshold; partial batch tested at 50% = 60 bbl), the upper jacket sits above the liquid line. At 95% fill (114 bbl representative full batch with headspace), the upper jacket is submerged and masks the fault.',
+          'Recorded diagnosis is kept separate from the simulated repair: this model restores intended valve response without attributing who performed field repairs or software changes.',
         ],
         assumptions: [
-          '120 bbl fermenter holds a 114 bbl representative full batch (95% fill) to allow fermentation headspace.',
+          '120 bbl vessel: 50% fill = 60 bbl, 55% model threshold = 66 bbl, and 95% representative full batch = 114 bbl.',
           'Thermal response is simplified to illustrate partial-fill fault masking.',
         ],
         limits: [
-          'All ticket IDs, batch volumes, dates, and temperatures are fictional recreations.',
+          'All ticket IDs, batch volumes, dates, thresholds, and endpoint temperatures belong to this simulation.',
         ],
       }}
     >
@@ -196,12 +198,12 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
 
             <div className="space-y-3 text-sm leading-relaxed text-[#e8eef2]">
               <p>
-                On a 60 bbl partial batch (50% fill), beer stalled around 46–48°F during crash cool. Both the HMI
-                screen and live PLC tags agreed the lower cooling jacket valve was open. Yet representative full
-                batches (114 bbl, 95% fill with headspace) cooled normally.
+                On a 60 bbl partial batch (50% fill), beer stalled around 46–49°F during crash cool. Both the HMI
+                screen and live PLC tags agreed the lower cooling jacket valve was commanded open. Yet representative
+                full batches (114 bbl, 95% fill with headspace) cooled normally.
               </p>
               <p className="text-[#9eb1bf]">
-                Which observation distinguishes a software indication from actual physical valve travel? Inspect the
+                Which observation distinguishes a software command from actual physical valve travel? Inspect the
                 evidence board to trace the signal past the cabinet.
               </p>
             </div>
@@ -391,15 +393,15 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
                 Software Indication vs. Field Check
               </h2>
               <p className="text-xs text-[#9eb1bf]">
-                Both HMI and PLC agree at {latestPoint.label}. Only checking the physical actuator at the tank exposes the reversal.
+                Both HMI and PLC agree at {latestPoint.label}. Compare the commanded zone against the physical actuator observation.
               </p>
 
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-[#4a6172]/40 text-[#9eb1bf]">
                     <th className="py-2 text-left font-medium">Zone</th>
-                    <th className="py-2 text-right font-medium">HMI / PLC</th>
-                    <th className="py-2 text-right font-medium">Physical</th>
+                    <th className="py-2 text-right font-medium">HMI / PLC Cmd</th>
+                    <th className="py-2 text-right font-medium">Physical Obs.</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#4a6172]/30 font-mono tabular-nums">
@@ -430,18 +432,34 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
 
               <div className="pt-2 border-t border-[#4a6172]/30">
                 {latestPoint.hmiLowerDisplay !== latestPoint.lowerValveCmd ? (
-                  <StatusLabel tone="error" label="Physical actuator reversed vs command" />
+                  <StatusLabel tone="error" label="Observed actuator differs from command" />
                 ) : (
-                  <StatusLabel tone="ok" label="Physical actuator matches software" />
+                  <StatusLabel tone="ok" label="Observed actuator matches command" />
                 )}
               </div>
 
-              <div className="text-xs text-[#9eb1bf] space-y-1 pt-2 border-t border-[#4a6172]/30">
-                <div className="font-medium text-[#e8eef2]">Field Walkdown Note</div>
-                <p>
-                  HMI and PLC both agreed Lower was commanded open. At the tank manifold, the upper jacket actuator moved
-                  instead because the pneumatic air lines were reversed and the latest software update removed prior compensation.
-                </p>
+              <div className="text-xs text-[#9eb1bf] space-y-2 pt-2 border-t border-[#4a6172]/30">
+                <div className="font-medium text-[#e8eef2]">What explains this difference?</div>
+                {causeRevealed || fixApplied ? (
+                  <p>
+                    I traced the cooling command from the screen through the PLC to the pneumatic lines. A software update
+                    had removed the workaround for reversed connections, sending the lower command to the upper actuator.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <p>
+                      The screen and PLC agree Lower is commanded open, yet the Upper actuator moved. Test a fill change
+                      or review the Hypotheses tab — or reveal the cause below.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setCauseRevealed(true)}
+                      className="px-2.5 py-1 text-xs font-medium rounded border border-[#4a6172] text-[#e8eef2] hover:border-[#ffc65c] cursor-pointer"
+                    >
+                      Reveal cause
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -567,35 +585,50 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm leading-relaxed">
                   <div className="space-y-2">
-                    <h4 className="font-display text-sm font-semibold text-[#ffc65c]">Root Cause</h4>
+                    <h4 className="font-display text-sm font-semibold text-[#ffc65c]">Recorded Diagnosis</h4>
                     <p>
-                      Pneumatic air lines to the lower and upper cooling jacket actuators were physically reversed.
-                      An earlier software compensation masked the reversal. When a software update removed that
-                      compensation, both the HMI and PLC agreed the lower valve was open while cooling actually went
-                      to the upper jacket—above the liquid line on 50% (60 bbl) batches.
+                      I traced the cooling command from the screen through the PLC to the pneumatic lines. A software
+                      update had removed the workaround for reversed connections. Both the HMI and PLC agreed the lower
+                      valve was commanded open while cooling actually routed to the upper jacket—above the liquid line on
+                      50% (60 bbl) batches.
                     </p>
                   </div>
                   <div className="space-y-2">
-                    <h4 className="font-display text-sm font-semibold text-[#7fd6c2]">Corrective Fix</h4>
+                    <h4 className="font-display text-sm font-semibold text-[#7fd6c2]">Simulated Repair</h4>
                     <p>
-                      I traced the symptom past the cabinet and escalated the field finding. Maintenance corrected the
-                      physical pneumatic routing and controls engineering aligned the PLC tag documentation so software
-                      no longer relies on hidden compensations.
+                      In this simulation, the repair restores the intended valve response so the lower command actuates
+                      the lower jacket. (The career record confirms the diagnosis without attributing who performed field
+                      tubing changes or software updates.)
                     </p>
                   </div>
                   <div className="space-y-2">
-                    <h4 className="font-display text-sm font-semibold text-[#e8eef2]">Verification</h4>
+                    <h4 className="font-display text-sm font-semibold text-[#e8eef2]">
+                      {fixApplied ? 'Simulated Verification Results' : 'Expected Outcome (Apply Repair to Verify)'}
+                    </h4>
                     <ul className="list-disc pl-5 space-y-1">
-                      <li>Verified physical actuator stroke at both jackets matches commanded zone.</li>
-                      <li>50% fill (60 bbl) simulated step test reached {simulateCaseFileTrend(50, true).at(-1)?.tempF.toFixed(1)}°F (SP 34.0°F).</li>
-                      <li>Confirmed why 95% fill (114 bbl) had previously masked the fault.</li>
+                      <li>Confirm physical actuator stroke at both jackets matches the commanded zone.</li>
+                      {fixApplied ? (
+                        <>
+                          <li>
+                            50% fill (60 bbl) simulated endpoint: <strong>{simulateCaseFileTrend(50, true).at(-1)?.tempF.toFixed(1)}°F</strong> vs 34.0°F target (faulty run ended at {simulateCaseFileTrend(50, false).at(-1)?.tempF.toFixed(1)}°F).
+                          </li>
+                          <li>
+                            95% fill (114 bbl) comparison endpoint: {simulateCaseFileTrend(95, false).at(-1)?.tempF.toFixed(1)}°F (explains how full batches masked the fault).
+                          </li>
+                        </>
+                      ) : (
+                        <>
+                          <li>Expected: 50% fill (60 bbl) cools toward the 34.0°F target once the lower actuator responds.</li>
+                          <li>Click <em>Simulate repair on FV-03</em> above to generate simulated post-repair readings.</li>
+                        </>
+                      )}
                     </ul>
                   </div>
                   <div className="space-y-2">
                     <h4 className="font-display text-sm font-semibold text-[#e8eef2]">Prevention</h4>
                     <ul className="list-disc pl-5 space-y-1">
-                      <li>Add a partial-fill (≤50%) jacket test to post-update commissioning checks.</li>
-                      <li>Label both ends of pneumatic tubing during maintenance and eliminate undocumented software inversions.</li>
+                      <li>Add a partial-fill (50% / 60 bbl) jacket test to post-update commissioning checks.</li>
+                      <li>Label both ends of pneumatic tubing and document any software inversion workarounds.</li>
                     </ul>
                   </div>
                 </div>

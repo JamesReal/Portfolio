@@ -70,12 +70,12 @@ export function PlannerModule({ onBackToPortfolio }: PlannerModuleProps) {
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="Shows tank capacity vs. material risk separately: the schedule displays tank capacity only, while material shortages flag the first affected batch, receipt date, and recovery action."
+      experienceNote="I planned production around available tanks and packaging requirements. Try taking a tank offline, then check which batches still have the materials they need."
       howItWorks={{
         logic: [
           'Tank capacity plan assigns 60–120 bbl batches greedily across active fermenters with a mandatory 1-day CIP cleaning gap after every batch.',
           'An automated verifier checks every interval including CIP gaps before rendering the zero-conflict badge.',
-          'Materials do NOT automatically block batch release in this model; instead they flag shortage dates, first affected batch IDs, receipt dates, and recommended expedite/defer actions.',
+          'Material risk separates early-insufficient receipts (need additional supply) from late receipts (moving the receipt earlier covers part or all of the gap).',
         ],
         assumptions: [
           'Demand figures are supplied synthetic inputs adjusted by the uplift slider.',
@@ -141,12 +141,16 @@ export function PlannerModule({ onBackToPortfolio }: PlannerModuleProps) {
         </div>
       </div>
 
-      {/* Explicit late-hop impact banner so headline numbers never look mysteriously identical */}
+      {/* Explicit late-hop impact banner with delta vs baseline (R2-07) */}
       {scenario === 'late_hops' && hopsProj && baseHopsProj && (
         <div className="bg-[#17232e] border border-[#ffc65c]/60 rounded-lg px-4 py-3 text-xs text-[#e8eef2] flex flex-wrap items-center justify-between gap-2">
           <span>
-            <strong className="text-[#ffc65c]">Why tank output didn’t change:</strong> this view shows unconstrained tank capacity. Late hops shift replenishment from day {baseHopsProj.replenishmentDay + 1} to day {hopsProj.replenishmentDay + 1}, impacting hop coverage
-            {hopsProj.shortageDay !== null ? ` (shortage day ${hopsProj.shortageDay + 1}, first affected ${hopsProj.firstAffectedBatchId ?? 'batch'}).` : ' with no added shortage in this uplift window.'}
+            <strong className="text-[#ffc65c]">Late hop impact (+{hopsProj.replenishmentDay - baseHopsProj.replenishmentDay} days vs baseline):</strong>{' '}
+            receipt moves from day {baseHopsProj.replenishmentDay + 1} to day {hopsProj.replenishmentDay + 1}.
+            {hopsProj.shortageDay !== null
+              ? ` Both dates miss the first shortfall on day ${hopsProj.shortageDay + 1} (first affected: ${hopsProj.firstAffectedBatchId ?? 'batch'}), adding ${hopsProj.replenishmentDay - baseHopsProj.replenishmentDay} extra days of exposure.`
+              : ' No added shortage in this uplift window.'}
+            {' '}Tank output stays unchanged because this view shows tank capacity against supplied demand.
           </span>
         </div>
       )}
@@ -316,12 +320,21 @@ export function PlannerModule({ onBackToPortfolio }: PlannerModuleProps) {
                     </td>
                     <td className="py-2.5 pl-3 whitespace-nowrap">
                       {m.shortageDay !== null ? (
-                        <StatusLabel tone="error" label={`Short day ${m.shortageDay + 1} (${m.firstAffectedBatchId ?? ''})`} />
+                        <StatusLabel
+                          tone={m.shortageClass === 'early_insufficient' ? 'error' : 'warn'}
+                          label={
+                            m.shortageClass === 'early_insufficient'
+                              ? `Add supply · day ${m.shortageDay + 1} (${m.firstAffectedBatchId ?? ''})`
+                              : m.shortageClass === 'late_sufficient'
+                                ? `Late receipt · day ${m.shortageDay + 1} (${m.firstAffectedBatchId ?? ''})`
+                                : `Late + short · day ${m.shortageDay + 1} (${m.firstAffectedBatchId ?? ''})`
+                          }
+                        />
                       ) : (
                         <StatusLabel tone="ok" label="Covered" />
                       )}
                     </td>
-                    <td className="py-2.5 pl-3 text-[#9eb1bf] min-w-[220px]">{m.recoveryAction}</td>
+                    <td className="py-2.5 pl-3 text-[#9eb1bf] min-w-[240px]">{m.recoveryAction}</td>
                   </tr>
                 ))}
               </tbody>

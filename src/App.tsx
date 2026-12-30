@@ -41,10 +41,10 @@ export default function App() {
   // JR-20: unique page title per route
   useEffect(() => {
     if (activeModule === 'portfolio') {
-      document.title = 'James G. Real — I engineer practical solutions to keep operations running smoothly';
+      document.title = 'James Real — I engineer practical solutions to keep operations running smoothly';
     } else {
       const entry = PORTFOLIO_MODULES.find((m) => m.id === activeModule);
-      document.title = entry ? `${entry.title} · James G. Real` : 'James G. Real';
+      document.title = entry ? `${entry.title} · James Real` : 'James Real';
     }
   }, [activeModule]);
 

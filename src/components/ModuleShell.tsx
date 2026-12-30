@@ -208,7 +208,7 @@ export function ModuleShell({
 
       <footer className="no-print border-t border-[#4a6172]/40 py-4">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9eb1bf]">
-          <span>James G. Real · All data is synthetic.</span>
+          <span>James Real · All data is synthetic.</span>
         </div>
       </footer>
     </div>

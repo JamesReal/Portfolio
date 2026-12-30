@@ -379,6 +379,134 @@ export function validateNormalizedRows(rows: NormalizedImportRow[]): ValidationI
   return issues;
 }
 
+export interface ReconciliationEntry {
+  originalRow: number;
+  originalId: string;
+  survivorRow?: number;
+  action: 'kept' | 'merged_duplicate' | 'modified' | 'proposed_review';
+  hasProposedValue: boolean;
+  detail: string;
+}
+
+export interface ReconciledImportResult {
+  cleanedRows: NormalizedImportRow[];
+  log: ReconciliationEntry[];
+  mergedCount: number;
+  modifiedCount: number;
+  proposedCount: number;
+}
+
+/**
+ * R2-01 & R2-02: Always derives output rows and cumulative reconciliation log
+ * from immutable original source rows. Proposed placeholder values (e.g.
+ * defaulted quantity, unit, date, or account ID) are flagged explicitly and
+ * remain gated until reviewed or replaced by the user.
+ */
+export function buildReconciledImport(
+  baseRows: NormalizedImportRow[],
+  options: { fixWarnings: boolean },
+): ReconciledImportResult {
+  const seenKeys = new Map<string, number>();
+  const cleanedRows: NormalizedImportRow[] = [];
+  const log: ReconciliationEntry[] = [];
+
+  for (const row of baseRows) {
+    const changes: string[] = [];
+    let hasProposedValue = false;
+    const nextDate = normalizeDateString(row.order_date);
+    const nextUnit = normalizeUnit(row.unit);
+
+    let accountId = row.account_id.trim();
+    if (!accountId) {
+      accountId = `ACCT-FIX-${row.rowIndex}`;
+      hasProposedValue = true;
+      changes.push(`proposed placeholder ID ${accountId} (was blank)`);
+    }
+
+    let accountName = row.account_name.trim();
+    if (!accountName) {
+      accountName = 'Unnamed Account (verify)';
+      hasProposedValue = true;
+      changes.push('proposed placeholder account name (was blank)');
+    }
+
+    let dateStr = row.order_date.trim();
+    if (!nextDate.valid) {
+      dateStr = '2026-12-15';
+      hasProposedValue = true;
+      changes.push(`proposed date → 2026-12-15 (was "${row.order_date || 'blank'}")`);
+    } else if (options.fixWarnings && nextDate.wasConverted) {
+      dateStr = nextDate.value;
+      changes.push(`standardized date "${row.order_date}" → ${nextDate.value}`);
+    }
+
+    const dupKey = `${accountId.toUpperCase()}|${normalizeDateString(dateStr).value}`;
+    if (seenKeys.has(dupKey)) {
+      const survivorRow = seenKeys.get(dupKey)!;
+      log.push({
+        originalRow: row.rowIndex,
+        originalId: row.account_id.trim() || '(blank)',
+        survivorRow,
+        action: 'merged_duplicate',
+        hasProposedValue: false,
+        detail: `Merged duplicate of row #${survivorRow} (${accountId} on ${normalizeDateString(dateStr).value}).`,
+      });
+      continue;
+    }
+    seenKeys.set(dupKey, row.rowIndex);
+
+    const qtyNum = Number(row.quantity);
+    let qtyStr = row.quantity;
+    if (!row.quantity.trim() || Number.isNaN(qtyNum) || qtyNum <= 0) {
+      qtyStr = '10';
+      hasProposedValue = true;
+      changes.push(`proposed quantity → 10 (was "${row.quantity || 'blank'}" — verify real order quantity)`);
+    }
+
+    let unitStr = row.unit;
+    if (options.fixWarnings) {
+      if (nextUnit.recognized && nextUnit.wasConverted) {
+        unitStr = nextUnit.value;
+        changes.push(`normalized unit "${row.unit}" → ${nextUnit.value}`);
+      } else if (!nextUnit.recognized) {
+        unitStr = 'cs';
+        hasProposedValue = true;
+        changes.push(`proposed unit → cs (was "${row.unit || 'blank'}" — verify)`);
+      }
+    }
+
+    let emailStr = row.contact_email.trim();
+    if (options.fixWarnings && emailStr && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailStr)) {
+      emailStr = '';
+      changes.push(`cleared malformed optional email "${row.contact_email}"`);
+    }
+
+    log.push({
+      originalRow: row.rowIndex,
+      originalId: row.account_id.trim() || '(blank)',
+      action: hasProposedValue ? 'proposed_review' : changes.length > 0 ? 'modified' : 'kept',
+      hasProposedValue,
+      detail: changes.length > 0 ? changes.join('; ') : 'Unchanged from import',
+    });
+
+    cleanedRows.push({
+      rowIndex: row.rowIndex,
+      account_id: accountId,
+      account_name: accountName,
+      order_date: dateStr,
+      quantity: qtyStr,
+      unit: unitStr,
+      contact_email: emailStr,
+    });
+  }
+
+  const mergedCount = log.filter((r) => r.action === 'merged_duplicate').length;
+  const modifiedCount = log.filter((r) => r.action === 'modified' || r.action === 'proposed_review').length;
+  const proposedCount = log.filter((r) => r.hasProposedValue).length;
+
+  return { cleanedRows, log, mergedCount, modifiedCount, proposedCount };
+}
+
 export function isReadyForGoLive(issues: ValidationIssue[], rowCount: number): boolean {
   if (rowCount === 0) return false;
   return issues.every((i) => i.severity !== 'blocking');
@@ -388,6 +516,7 @@ export interface LaunchReadinessSummary {
   dataReady: boolean;
   blockingCount: number;
   warningCount: number;
+  unresolvedProposedCount: number;
   remainingTasks: number;
   launchReady: boolean;
   statusLabel: string;
@@ -397,27 +526,38 @@ export function evaluateLaunchReadiness(
   issues: ValidationIssue[],
   rowCount: number,
   requiredTaskStates: boolean[],
+  unresolvedProposedCount = 0,
 ): LaunchReadinessSummary {
   const blockingCount = issues.filter((i) => i.severity === 'blocking').length;
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
-  const dataReady = rowCount > 0 && blockingCount === 0;
+  const dataReady = rowCount > 0 && blockingCount === 0 && unresolvedProposedCount === 0;
   const remainingTasks = requiredTaskStates.filter((done) => !done).length;
   const launchReady = dataReady && remainingTasks === 0;
 
   let statusLabel: string;
   if (rowCount === 0) {
     statusLabel = 'No rows imported';
-  } else if (!dataReady) {
+  } else if (blockingCount > 0) {
     statusLabel = `Blocked · ${blockingCount} blocking data ${blockingCount === 1 ? 'error' : 'errors'}`;
+  } else if (unresolvedProposedCount > 0) {
+    statusLabel = `Review required · ${unresolvedProposedCount} proposed ${unresolvedProposedCount === 1 ? 'row' : 'rows'}`;
   } else if (remainingTasks > 0) {
     statusLabel = `Data validated · ${remainingTasks} launch ${remainingTasks === 1 ? 'task' : 'tasks'} remaining`;
   } else {
     statusLabel = warningCount > 0
-      ? `Ready for go-live (${warningCount} warnings noted)`
+      ? `Ready for go-live (${warningCount} ${warningCount === 1 ? 'warning' : 'warnings'} noted)`
       : 'Ready for go-live';
   }
 
-  return { dataReady, blockingCount, warningCount, remainingTasks, launchReady, statusLabel };
+  return {
+    dataReady,
+    blockingCount,
+    warningCount,
+    unresolvedProposedCount,
+    remainingTasks,
+    launchReady,
+    statusLabel,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -580,10 +720,13 @@ export function evaluateApiRetry(
 // Module 4: Ops KPI Dashboard
 // ---------------------------------------------------------------------------
 
+export const KPI_CUTOFF_DAY = 89; // 2026-12-29 in shared synthetic dataset
+
 export interface KpiFilters {
   daysWindow: 30 | 60 | 90;
   productId: string; // 'ALL' or product id
   tankId: string; // 'ALL' or tank id
+  cutoffDay?: number; // Defaults to KPI_CUTOFF_DAY (89 = Dec 29, 2026)
 }
 
 export interface ParetoItem {
@@ -595,15 +738,22 @@ export interface ParetoItem {
 }
 
 export interface OpsKpiSummary {
+  cutoffDay: number;
   filteredBatches: Batch[];
+  completedBatches: Batch[]; // Finished on or before cutoff -> Yield
+  dueBatches: Batch[]; // Planned/due on or before cutoff (overdue open = miss) -> Attainment
+  wipBatches: Batch[]; // Open / In Progress or due after cutoff (shown separately)
+  overdueOpenCount: number;
   filteredEvents: PlantEvent[];
   downtimeEvents: PlantEvent[];
   totalPlannedBbl: number;
   totalActualBbl: number;
-  yieldPct: number;
+  yieldPct: number | null;
   totalDowntimeHours: number;
-  scheduleAttainmentPct: number;
+  scheduleAttainmentPct: number | null;
+  onScheduleCount: number;
   tankUtilizationPct: number;
+  occupiedTankDays: number;
   pareto: ParetoItem[];
   recommendation: {
     largestLoss: string;
@@ -612,43 +762,75 @@ export interface OpsKpiSummary {
   };
 }
 
+/**
+ * R2-03: Enforces strict per-metric eligibility anchored to cutoffDay:
+ * - Finished Yield uses completed batches with endDay <= cutoffDay (null if none).
+ * - Delivery / Schedule Attainment uses batches due by cutoffDay (overdue unfinished
+ *   batches count as misses; future open batches excluded; null if none due).
+ * - Work in progress is reported separately.
+ * - Tank occupancy clips strictly to [minDay, cutoffDay + 1].
+ */
 export function computeOpsKpis(
   batches: Batch[],
   events: PlantEvent[],
   tanks: Tank[],
   filters: KpiFilters,
 ): OpsKpiSummary {
-  const minDay = 90 - filters.daysWindow;
+  const cutoffDay = filters.cutoffDay ?? KPI_CUTOFF_DAY;
+  const intervalEnd = cutoffDay + 1; // exclusive end of cutoff date (90 when cutoffDay = 89)
+  const minDay = Math.max(0, intervalEnd - filters.daysWindow);
 
   const filteredBatches = batches.filter((b) => {
-    if (b.endDay < minDay) return false;
+    // Must overlap the [minDay, intervalEnd) reporting interval
+    if (b.endDay < minDay || b.startDay >= intervalEnd) return false;
     if (filters.productId !== 'ALL' && b.productId !== filters.productId) return false;
     if (filters.tankId !== 'ALL' && b.tankId !== filters.tankId) return false;
     return true;
   });
 
+  const completedBatches = filteredBatches.filter(
+    (b) => (b.status === 'Completed' || b.status === 'Delayed') && b.endDay <= cutoffDay,
+  );
+  const dueBatches = filteredBatches.filter((b) => b.endDay <= cutoffDay);
+  const wipBatches = filteredBatches.filter(
+    (b) => b.status === 'In Progress' || b.status === 'Planned' || b.endDay > cutoffDay,
+  );
+  const overdueOpenCount = dueBatches.filter(
+    (b) => b.status === 'In Progress' || b.status === 'Planned',
+  ).length;
+
   const batchIds = new Set(filteredBatches.map((b) => b.id));
-  const filteredEvents = events.filter((ev) => batchIds.has(ev.batchId));
+  const filteredEvents = events.filter(
+    (ev) => batchIds.has(ev.batchId) && ev.day >= minDay && ev.day <= cutoffDay,
+  );
   const downtimeEvents = filteredEvents.filter((ev) => ev.type === 'Downtime');
 
   const totalPlannedBbl =
-    Math.round(filteredBatches.reduce((sum, b) => sum + b.plannedVolumeBbl, 0) * 10) / 10;
+    Math.round(completedBatches.reduce((sum, b) => sum + b.plannedVolumeBbl, 0) * 10) / 10;
   const totalActualBbl =
-    Math.round(filteredBatches.reduce((sum, b) => sum + b.actualVolumeBbl, 0) * 10) / 10;
+    Math.round(completedBatches.reduce((sum, b) => sum + b.actualVolumeBbl, 0) * 10) / 10;
 
-  const yieldPct = totalPlannedBbl > 0 ? Math.round((totalActualBbl / totalPlannedBbl) * 1000) / 10 : 0;
+  const yieldPct =
+    completedBatches.length > 0 && totalPlannedBbl > 0
+      ? Math.round((totalActualBbl / totalPlannedBbl) * 1000) / 10
+      : null;
+
   const totalDowntimeHours =
     Math.round(downtimeEvents.reduce((sum, e) => sum + e.durationHours, 0) * 10) / 10;
 
-  const onScheduleCount = filteredBatches.filter((b) => b.onSchedule).length;
+  const onScheduleCount = dueBatches.filter(
+    (b) => (b.status === 'Completed' || b.status === 'Delayed') && b.onSchedule,
+  ).length;
   const scheduleAttainmentPct =
-    filteredBatches.length > 0 ? Math.round((onScheduleCount / filteredBatches.length) * 1000) / 10 : 0;
+    dueBatches.length > 0
+      ? Math.round((onScheduleCount / dueBatches.length) * 1000) / 10
+      : null;
 
   const activeTankCount = filters.tankId === 'ALL' ? tanks.length : 1;
   const availableTankDays = activeTankCount * filters.daysWindow;
   const occupiedTankDays = filteredBatches.reduce((sum, b) => {
     const start = Math.max(b.startDay, minDay);
-    const end = Math.min(90, b.endDay);
+    const end = Math.min(intervalEnd, b.endDay);
     return sum + Math.max(0, end - start);
   }, 0);
 
@@ -682,41 +864,47 @@ export function computeOpsKpis(
   // Rule-based recommendation derived directly from filtered results
   const top = pareto[0];
   let recommendation: OpsKpiSummary['recommendation'];
+  const batchWord = filteredBatches.length === 1 ? 'batch' : 'batches';
 
   if (!top) {
     recommendation = {
       largestLoss: 'No downtime logged in current filter window',
-      evidence: `${filteredBatches.length} batches selected with ${totalDowntimeHours.toFixed(1)} downtime hours.`,
+      evidence: `${filteredBatches.length} ${batchWord} selected with ${totalDowntimeHours.toFixed(1)} downtime hours.`,
       proposedTest: 'Widen the date window or clear tank/product filters to compare loss drivers.',
     };
   } else if (top.category === 'Cooling Valve Fault') {
     recommendation = {
       largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
-      evidence: `${top.count} events recorded across the filtered window. Check FV-03 partial-fill runs first.`,
+      evidence: `${top.count} ${top.count === 1 ? 'event' : 'events'} recorded across the filtered window. Check FV-03 partial-fill runs first.`,
       proposedTest: 'Audit PLC-to-HMI cooling valve expressions and run a 2-hour partial-fill step test.',
     };
   } else if (top.category === 'CIP Changeover Overrun') {
     recommendation = {
       largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
-      evidence: `${top.count} changeovers ran past target duration across ${filteredBatches.length} batches.`,
+      evidence: `${top.count} ${top.count === 1 ? 'changeover' : 'changeovers'} ran past target duration across ${filteredBatches.length} ${batchWord}.`,
       proposedTest: 'Time caustic/rinse phases on the next 3 turnarounds and sequence like-products together.',
     };
   } else if (top.category === 'Canning Line Jam') {
     recommendation = {
       largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
-      evidence: `${top.count} stoppages accounted for ${top.sharePct}% of filtered downtime.`,
+      evidence: `${top.count} ${top.count === 1 ? 'stoppage' : 'stoppages'} accounted for ${top.sharePct}% of filtered downtime.`,
       proposedTest: 'Log jam location (depal, filler, seamer) for 1 week and adjust guide-rail clearance.',
     };
   } else {
     recommendation = {
       largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
-      evidence: `${top.count} occurrences totaling ${top.hours.toFixed(1)} hrs in the selected slice.`,
+      evidence: `${top.count} ${top.count === 1 ? 'occurrence' : 'occurrences'} totaling ${top.hours.toFixed(1)} hrs in the selected slice.`,
       proposedTest: 'Pair an operator checklist with sensor drift limits and review after 5 batches.',
     };
   }
 
   return {
+    cutoffDay,
     filteredBatches,
+    completedBatches,
+    dueBatches,
+    wipBatches,
+    overdueOpenCount,
     filteredEvents,
     downtimeEvents,
     totalPlannedBbl,
@@ -724,7 +912,9 @@ export function computeOpsKpis(
     yieldPct,
     totalDowntimeHours,
     scheduleAttainmentPct,
+    onScheduleCount,
     tankUtilizationPct,
+    occupiedTankDays,
     pareto,
     recommendation,
   };
@@ -747,6 +937,12 @@ export interface ScheduledTankBatch {
   volumeBbl: number;
 }
 
+export type ShortageClass =
+  | 'adequate'
+  | 'early_insufficient'
+  | 'late_sufficient'
+  | 'late_insufficient';
+
 export interface MaterialProjection {
   materialId: string;
   name: string;
@@ -754,10 +950,13 @@ export interface MaterialProjection {
   startingStock: number;
   effectiveLeadTimeDays: number;
   replenishmentDay: number;
+  replenishmentQty: number;
   totalRequired: number;
   endingBalance: number;
   shortageDay: number | null; // day index (0..83) when balance drops < 0
-  shortageQty: number;
+  immediateDeficit: number; // shortfall amount on the first shortage day
+  shortageQty: number; // total horizon deficit (peak negative balance)
+  shortageClass: ShortageClass;
   firstAffectedBatchId: string | null;
   recoveryAction: string;
 }
@@ -912,6 +1111,7 @@ export function buildProductionPlan(
     let running = mat.stockOnHand;
     let totalRequired = 0;
     let shortageDay: number | null = null;
+    let immediateDeficit = 0;
     let firstAffectedBatchId: string | null = null;
     let peakDeficit = 0;
 
@@ -937,15 +1137,50 @@ export function buildProductionPlan(
       }
 
       if (running < 0) {
-        if (shortageDay === null) shortageDay = day;
+        if (shortageDay === null) {
+          shortageDay = day;
+          immediateDeficit = Math.abs(running);
+        }
         if (Math.abs(running) > peakDeficit) peakDeficit = Math.abs(running);
       }
     }
 
-    const recoveryAction =
-      shortageDay !== null
-        ? `Expedite ${peakDeficit.toLocaleString()} ${mat.unit} before day ${shortageDay + 1} (receipt currently day ${replenishmentDay + 1}) or defer ${firstAffectedBatchId ?? 'affected batch'}.`
-        : 'No expedite required under current tank capacity plan.';
+    // R2-07: Distinguish early-insufficient (receipt already arrived!) vs late-sufficient vs late-insufficient
+    let shortageClass: ShortageClass = 'adequate';
+    let recoveryAction = 'Covered across the 12-week tank capacity plan.';
+
+    if (shortageDay !== null) {
+      if (replenishmentDay <= shortageDay) {
+        // Receipt already arrived on or before the shortfall — expediting that receipt cannot fix depletion!
+        shortageClass = 'early_insufficient';
+        recoveryAction = `Receipt already arrived day ${replenishmentDay + 1} (+${replenishmentQty.toLocaleString()} ${mat.unit}). Need ${immediateDeficit.toLocaleString()} ${mat.unit} more by day ${shortageDay + 1} (${peakDeficit.toLocaleString()} ${mat.unit} total horizon gap), or defer ${firstAffectedBatchId ?? 'affected batch'}.`;
+      } else {
+        // Receipt arrives after the first shortfall — check whether moving it earlier eliminates the gap
+        let runningIfMoved = mat.stockOnHand;
+        let stillShort = false;
+        let maxDeficitIfMoved = 0;
+        for (let day = 0; day < horizonDays; day++) {
+          if (day === shortageDay) runningIfMoved += replenishmentQty;
+          const dayBatches = schedule.filter((s) => s.startDay === day);
+          for (const b of dayBatches) {
+            const prod = productById.get(b.productId);
+            if (!prod || !bomKey) continue;
+            runningIfMoved -= Math.round(prod.bom[bomKey] * b.volumeBbl);
+          }
+          if (runningIfMoved < 0) {
+            stillShort = true;
+            if (Math.abs(runningIfMoved) > maxDeficitIfMoved) maxDeficitIfMoved = Math.abs(runningIfMoved);
+          }
+        }
+        if (!stillShort) {
+          shortageClass = 'late_sufficient';
+          recoveryAction = `Receipt arrives late (day ${replenishmentDay + 1} vs shortfall day ${shortageDay + 1}). Moving that receipt to day ${shortageDay + 1} covers the ${immediateDeficit.toLocaleString()} ${mat.unit} gap (first hit: ${firstAffectedBatchId ?? 'batch'}).`;
+        } else {
+          shortageClass = 'late_insufficient';
+          recoveryAction = `Receipt arrives late (day ${replenishmentDay + 1} vs shortfall day ${shortageDay + 1}). Moving it earlier covers part of the gap, but ${maxDeficitIfMoved.toLocaleString()} ${mat.unit} additional supply is still needed over 12 weeks (first hit: ${firstAffectedBatchId ?? 'batch'}).`;
+        }
+      }
+    }
 
     return {
       materialId: mat.id,
@@ -954,10 +1189,13 @@ export function buildProductionPlan(
       startingStock: mat.stockOnHand,
       effectiveLeadTimeDays,
       replenishmentDay,
+      replenishmentQty,
       totalRequired,
       endingBalance: running,
       shortageDay,
+      immediateDeficit,
       shortageQty: peakDeficit,
+      shortageClass,
       firstAffectedBatchId,
       recoveryAction,
     };

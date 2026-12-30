@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import {
   FEATURED_TOOL_IDS,
@@ -47,18 +48,25 @@ function ToolCard({
         )}
         <div className="pt-2 flex items-center justify-end border-t border-[#4a6172]/30">
           {tool.kind === 'interactive' && tool.moduleId ? (
-            <button
-              type="button"
-              onClick={() => onLaunchModule(tool.moduleId!)}
-              className="min-h-[40px] px-4 py-2 text-xs font-semibold rounded-md bg-[#ffc65c] text-[#0e171f] hover:bg-[#ffd480] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            <a
+              href={`#/${tool.moduleId}`}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                  e.preventDefault();
+                  onLaunchModule(tool.moduleId!);
+                }
+              }}
+              aria-label={`${tool.ctaLabel}: ${tool.title}`}
+              className="min-h-[40px] inline-flex items-center px-4 py-2 text-xs font-semibold rounded-md bg-[#ffc65c] text-[#0e171f] hover:bg-[#ffd480] transition-colors whitespace-nowrap shrink-0"
             >
               {tool.ctaLabel}
-            </button>
+            </a>
           ) : (
             <a
               href={tool.externalUrl}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label={`${tool.ctaLabel}: ${tool.title} (opens in new tab)`}
               className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#ffc65c] text-[#0e171f] hover:bg-[#ffd480] transition-colors whitespace-nowrap shrink-0"
             >
               <span>{tool.ctaLabel}</span>
@@ -76,26 +84,32 @@ export function PortfolioHub({
   onSelectArea,
   onLaunchModule,
 }: PortfolioHubProps) {
+  const [showAllTwelve, setShowAllTwelve] = useState(false);
+
   const featuredTools = FEATURED_TOOL_IDS.map((id) =>
     UNIFIED_PORTFOLIO_TOOLS.find((t) => t.id === id)!,
   ).filter(Boolean);
 
+  const featuredSet = new Set(FEATURED_TOOL_IDS);
+
   const visibleTools =
     selectedArea === 'ALL'
-      ? UNIFIED_PORTFOLIO_TOOLS
+      ? showAllTwelve
+        ? UNIFIED_PORTFOLIO_TOOLS
+        : UNIFIED_PORTFOLIO_TOOLS.filter((tool) => !featuredSet.has(tool.id))
       : UNIFIED_PORTFOLIO_TOOLS.filter((tool) => tool.area === selectedArea);
 
   return (
     <div className="min-h-screen bg-[#0e171f] text-[#e8eef2] flex flex-col">
-      {/* Compact header keeping Contact reachable even on narrow screens (JR-21) */}
+      {/* Compact single-row header */}
       <header className="border-b border-[#4a6172]/60 bg-[#0e171f]/95 sticky top-0 z-20 backdrop-blur">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <a href="#top" className="font-display text-base sm:text-lg font-bold tracking-tight text-[#e8eef2] whitespace-nowrap shrink-0">
-            James G. Real
+            James Real
           </a>
           <nav aria-label="Primary" className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm text-[#9eb1bf]">
             <a href="#featured" className="hover:text-[#e8eef2] transition-colors whitespace-nowrap shrink-0">Featured</a>
-            <a href="#all-work" className="hover:text-[#e8eef2] transition-colors whitespace-nowrap shrink-0">All work</a>
+            <a href="#all-work" className="hover:text-[#e8eef2] transition-colors whitespace-nowrap shrink-0">More work</a>
           </nav>
         </div>
       </header>
@@ -123,27 +137,49 @@ export function PortfolioHub({
           </div>
         </section>
 
-        {/* All 12 Projects Filterable by Domain (JR-21 accessible toggles) */}
+        {/* Lower gallery: defaults to remaining 9 projects to avoid repeating featured trio (R2-11) */}
         <section id="all-work" className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#4a6172]/40 pb-4">
             <div>
-              <h2 className="font-display text-2xl font-semibold text-[#e8eef2]">All work</h2>
+              <h2 className="font-display text-2xl font-semibold text-[#e8eef2]">
+                {selectedArea === 'ALL' && !showAllTwelve ? 'More projects' : 'All work'}
+              </h2>
               <p className="text-xs text-[#9eb1bf] mt-1" aria-live="polite">
-                Showing {visibleTools.length} of {UNIFIED_PORTFOLIO_TOOLS.length} projects
+                {selectedArea === 'ALL' && !showAllTwelve
+                  ? `Showing ${visibleTools.length} additional projects (3 featured above · 12 total)`
+                  : `Showing ${visibleTools.length} of ${UNIFIED_PORTFOLIO_TOOLS.length} projects`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter projects by domain">
               <button
                 type="button"
-                aria-pressed={selectedArea === 'ALL'}
-                onClick={() => onSelectArea('ALL')}
+                aria-pressed={selectedArea === 'ALL' && !showAllTwelve}
+                onClick={() => {
+                  onSelectArea('ALL');
+                  setShowAllTwelve(false);
+                }}
                 className={`min-h-[40px] sm:min-h-[44px] px-3.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
-                  selectedArea === 'ALL'
+                  selectedArea === 'ALL' && !showAllTwelve
                     ? 'bg-[#ffc65c] text-[#0e171f] border-[#ffc65c]'
                     : 'bg-[#17232e] text-[#9eb1bf] border-[#4a6172]/60 hover:text-[#e8eef2] hover:border-[#7fd6c2]'
                 }`}
               >
-                All
+                Other 9
+              </button>
+              <button
+                type="button"
+                aria-pressed={selectedArea === 'ALL' && showAllTwelve}
+                onClick={() => {
+                  onSelectArea('ALL');
+                  setShowAllTwelve(true);
+                }}
+                className={`min-h-[40px] sm:min-h-[44px] px-3.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                  selectedArea === 'ALL' && showAllTwelve
+                    ? 'bg-[#ffc65c] text-[#0e171f] border-[#ffc65c]'
+                    : 'bg-[#17232e] text-[#9eb1bf] border-[#4a6172]/60 hover:text-[#e8eef2] hover:border-[#7fd6c2]'
+                }`}
+              >
+                All 12
               </button>
               {PORTFOLIO_AREAS.map((area) => (
                 <button
@@ -173,7 +209,7 @@ export function PortfolioHub({
 
       <footer className="border-t border-[#4a6172]/40 py-5">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9eb1bf]">
-          <span>James G. Real · All data is synthetic.</span>
+          <span>James Real · All data is synthetic.</span>
         </div>
       </footer>
     </div>

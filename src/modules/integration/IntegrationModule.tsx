@@ -58,9 +58,18 @@ const PLAYBOOKS: Record<FailureKind, FailurePlaybook> = {
 function buildVerifiedReply(msg: ApiMessageRecord): string {
   if (msg.status === 'Delivered') {
     if (msg.lastOutcomeKind === 'reconciled_existing' || msg.lastOutcomeKind === 'idempotent_replay') {
-      return `Hi ${msg.accountName} team,\n\nWe checked order ${msg.orderId} against our warehouse records and confirmed it is already accepted as reference WH-${msg.orderId}. No duplicate shipment was created.\n\nBest,\nFoothill Support`;
+      return `Hi ${msg.accountName} team,\n\nWe checked order ${msg.orderId} against our warehouse records and confirmed it is already accepted as reference WH-${msg.orderId}. No duplicate order was created.\n\nBest,\nFoothill Support`;
     }
     return `Hi ${msg.accountName} team,\n\nConfirming order ${msg.orderId} synced to our warehouse and was accepted as reference WH-${msg.orderId}.\n\nBest,\nFoothill Support`;
+  }
+
+  // R2-04: On a timeout before verification, status is UNKNOWN — never deny or confirm receipt!
+  if (msg.failureKind === 'timeout_after_accept' || msg.failureKind === 'timeout') {
+    const retryNote =
+      msg.lastOutcomeKind === 'retry_failed_no_fix' || msg.lastOutcomeKind === 'retry_failed_wrong_fix'
+        ? ' We have not resent the order yet.'
+        : '';
+    return `Hi ${msg.accountName} team,\n\nWe didn’t receive a confirmation for ${msg.orderId}. We’re checking the warehouse record before retrying so the order isn’t duplicated.${retryNote}\n\nBest,\nFoothill Support`;
   }
 
   // Strictly truthful failure templates grounded in the actual failure state
@@ -69,9 +78,9 @@ function buildVerifiedReply(msg: ApiMessageRecord): string {
     missing_field: 'The order payload is missing the shipping postal code.',
     unknown_product_code: 'The SKU sent on the order is not recognized by the warehouse catalog.',
     rate_limit: 'The warehouse temporarily rate-limited incoming order sync requests.',
-    timeout: 'The request timed out before receiving a warehouse response.',
-    timeout_after_accept: 'The request timed out before receiving a reply, so we are verifying the order reference before retrying.',
-    duplicate_message: 'A duplicate transmission lacked an idempotency key and was held to prevent a second shipment.',
+    timeout: '',
+    timeout_after_accept: '',
+    duplicate_message: 'A duplicate transmission lacked an idempotency key and was held to prevent a second order.',
     none: '',
   };
 
@@ -82,7 +91,7 @@ function buildVerifiedReply(msg: ApiMessageRecord): string {
         ? ' Our last retry attempt did not resolve the error.'
         : '';
 
-  return `Hi ${msg.accountName} team,\n\nOrder ${msg.orderId} hasn’t synced yet. ${failureReasonByKind[msg.failureKind]}${retryNote} We’re checking the issue before retrying and will confirm once the warehouse returns a reference.\n\nBest,\nFoothill Support`;
+  return `Hi ${msg.accountName} team,\n\nOrder ${msg.orderId} hasn’t synced yet. ${failureReasonByKind[msg.failureKind]}${retryNote} We’re checking the issue before retrying and will confirm once the warehouse returns an order reference.\n\nBest,\nFoothill Support`;
 }
 
 const FIX_OPTIONS = [
@@ -320,7 +329,18 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
   const playbook = PLAYBOOKS[activeMsg.failureKind];
   const draftReply = buildVerifiedReply(activeMsg);
 
+  const needsReconcileFirst =
+    activeMsg.status === 'Failed' && activeMsg.failureKind === 'timeout_after_accept' && !activeMsg.reconciled;
+  const replayBlockedUntilReconcile = needsReconcileFirst && selectedFix !== 'reconcile_by_order_ref';
+
   const handleRetry = () => {
+    if (replayBlockedUntilReconcile) {
+      setLastOutcome({
+        ok: false,
+        text: `Replay paused for ${activeMsg.orderId}: status is unknown after timeout. Choose "Reconcile by order reference" before retrying so you don’t duplicate an accepted order.`,
+      });
+      return;
+    }
     const outcome = evaluateApiRetry(activeMsg, selectedFix || null);
     setMessages((prev) => prev.map((m) => (m.id === activeMsg.id ? outcome.updated : m)));
     setLastOutcome({ ok: outcome.succeeded, text: outcome.note });
@@ -339,7 +359,7 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="I worked with REST/JSON and data feeds in enterprise marketing. This order flow is a simulation."
+      experienceNote="I worked with APIs and data feeds in marketing software. Here, a warehouse request times out. Can you confirm the order arrived before sending it again?"
       simulatedBadge="Simulated Order → Warehouse API"
       howItWorks={{
         logic: [
@@ -448,7 +468,9 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
                     ? activeMsg.lastOutcomeKind === 'reconciled_existing' || activeMsg.lastOutcomeKind === 'idempotent_replay'
                       ? 'Already accepted (1 record)'
                       : 'Delivered (1 record)'
-                    : `Failed (${activeMsg.httpStatus})`
+                    : activeMsg.failureKind === 'timeout_after_accept' || activeMsg.failureKind === 'timeout'
+                      ? `Status unknown (${activeMsg.httpStatus})`
+                      : `Failed (${activeMsg.httpStatus})`
                 }
               />
             </div>
@@ -481,7 +503,7 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#ffc65c] text-[#0e171f] hover:bg-[#ffd480] cursor-pointer whitespace-nowrap"
               >
                 <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Retry / Reconcile</span>
+                <span>{needsReconcileFirst && selectedFix === 'reconcile_by_order_ref' ? 'Reconcile order ref' : needsReconcileFirst ? 'Replay paused (check first)' : 'Retry / Reconcile'}</span>
               </button>
             </div>
 

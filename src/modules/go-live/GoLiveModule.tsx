@@ -6,13 +6,12 @@ import { PORTFOLIO_MODULES } from '../../data/modules.ts';
 import {
   TARGET_FIELDS,
   buildNormalizedRows,
+  buildReconciledImport,
   evaluateLaunchReadiness,
-  normalizeDateString,
-  normalizeUnit,
   parseCsvText,
   suggestFieldMapping,
   validateNormalizedRows,
-  type NormalizedImportRow,
+  type ReconciledImportResult,
   type TargetFieldKey,
 } from '../../lib/core.ts';
 
@@ -27,13 +26,6 @@ ACCT-1005,Pine Provisions,2026-12-16,-5,bx,caleb@pine.example
 ACCT-1007,Harbor Cellars,2026-12-18,30,gal,hannah@harbor.example`;
 
 type GoLiveStep = 'discovery' | 'import' | 'mapping' | 'validation' | 'readiness';
-
-interface ReconciliationEntry {
-  originalRow: number;
-  originalId: string;
-  action: 'kept' | 'merged_duplicate' | 'inferred_review';
-  detail: string;
-}
 
 function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -70,14 +62,15 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
   const [mapping, setMapping] = useState<Record<TargetFieldKey, string>>(() =>
     suggestFieldMapping(parseCsvText(MESSY_SAMPLE_CSV).headers),
   );
-  const [manualRows, setManualRows] = useState<NormalizedImportRow[] | null>(null);
-  const [reconciliation, setReconciliation] = useState<ReconciliationEntry[]>([]);
+  const [reconciled, setReconciled] = useState<ReconciledImportResult | null>(null);
   const [inferredReviewed, setInferredReviewed] = useState(false);
 
-  const normalizedRows = useMemo(
-    () => manualRows ?? buildNormalizedRows(parsed, mapping),
-    [manualRows, parsed, mapping],
+  // Immutable original rows derived directly from source CSV + current field mapping (R2-01)
+  const baseRows = useMemo(
+    () => buildNormalizedRows(parsed, mapping),
+    [parsed, mapping],
   );
+  const normalizedRows = reconciled ? reconciled.cleanedRows : baseRows;
   const issues = useMemo(() => validateNormalizedRows(normalizedRows), [normalizedRows]);
   const blockingIssues = issues.filter((i) => i.severity === 'blocking');
   const warningIssues = issues.filter((i) => i.severity === 'warning');
@@ -89,13 +82,27 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
     hypercare: false,
   });
 
+  // R2-02: Any unreviewed proposed/placeholder business values keep BOTH gates closed
+  const unresolvedProposedCount = reconciled && !inferredReviewed ? reconciled.proposedCount : 0;
+
   const requiredTaskStates = [
     checkedItems.backup,
     checkedItems.sandbox,
     checkedItems.signoff,
     checkedItems.hypercare,
   ];
-  const readiness = evaluateLaunchReadiness(issues, normalizedRows.length, requiredTaskStates);
+  const readiness = evaluateLaunchReadiness(
+    issues,
+    normalizedRows.length,
+    requiredTaskStates,
+    unresolvedProposedCount,
+  );
+
+  const resetSignoffForDataChange = () => {
+    setReconciled(null);
+    setInferredReviewed(false);
+    setCheckedItems((prev) => ({ ...prev, signoff: false, hypercare: false }));
+  };
 
   const handleReset = () => {
     setStep('validation');
@@ -106,8 +113,7 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
     setCsvText(MESSY_SAMPLE_CSV);
     setSourceLabel('Built-in messy sample (8 rows)');
     setMapping(suggestFieldMapping(parseCsvText(MESSY_SAMPLE_CSV).headers));
-    setManualRows(null);
-    setReconciliation([]);
+    setReconciled(null);
     setInferredReviewed(false);
     setCheckedItems({ backup: true, sandbox: true, signoff: false, hypercare: false });
   };
@@ -122,100 +128,18 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
       setCsvText(text);
       setSourceLabel(`Local file: ${file.name} (${nextParsed.rows.length} rows — stays in browser)`);
       setMapping(suggestFieldMapping(nextParsed.headers));
-      setManualRows(null);
-      setReconciliation([]);
-      setInferredReviewed(false);
+      resetSignoffForDataChange();
       setStep('mapping');
     };
     reader.readAsText(file);
   };
 
   const runFixPass = (fixWarnings: boolean) => {
-    const seenKeys = new Set<string>();
-    const cleaned: NormalizedImportRow[] = [];
-    const log: ReconciliationEntry[] = [];
-
-    for (const row of normalizedRows) {
-      const changes: string[] = [];
-      const nextDate = normalizeDateString(row.order_date);
-      const nextUnit = normalizeUnit(row.unit);
-
-      let accountId = row.account_id.trim();
-      if (!accountId) {
-        accountId = `ACCT-FIX-${row.rowIndex}`;
-        changes.push(`assigned placeholder ID ${accountId}`);
-      }
-      let accountName = row.account_name.trim();
-      if (!accountName) {
-        accountName = 'Unnamed Account (verify)';
-        changes.push('filled blank account name for review');
-      }
-      let dateStr = row.order_date.trim();
-      if (!nextDate.valid) {
-        dateStr = '2026-12-15';
-        changes.push('inferred missing/invalid date → 2026-12-15');
-      } else if (fixWarnings && nextDate.wasConverted) {
-        dateStr = nextDate.value;
-        changes.push(`standardized date → ${nextDate.value}`);
-      }
-
-      const dupKey = `${accountId.toUpperCase()}|${normalizeDateString(dateStr).value}`;
-      if (seenKeys.has(dupKey)) {
-        log.push({
-          originalRow: row.rowIndex,
-          originalId: row.account_id || '(blank)',
-          action: 'merged_duplicate',
-          detail: `Merged duplicate record for ${accountId} on ${normalizeDateString(dateStr).value}.`,
-        });
-        continue;
-      }
-      seenKeys.add(dupKey);
-
-      const qtyNum = Number(row.quantity);
-      let qtyStr = row.quantity;
-      if (!row.quantity.trim() || Number.isNaN(qtyNum) || qtyNum <= 0) {
-        qtyStr = '10';
-        changes.push('inferred non-positive quantity → 10 (review required)');
-      }
-
-      let unitStr = row.unit;
-      if (fixWarnings) {
-        if (nextUnit.recognized && nextUnit.wasConverted) {
-          unitStr = nextUnit.value;
-          changes.push(`normalized unit → ${nextUnit.value}`);
-        } else if (!nextUnit.recognized) {
-          unitStr = 'cs';
-          changes.push('inferred unrecognized unit → cs (review required)');
-        }
-      }
-
-      let emailStr = row.contact_email.trim();
-      if (fixWarnings && emailStr && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailStr)) {
-        emailStr = '';
-        changes.push('cleared malformed optional email');
-      }
-
-      log.push({
-        originalRow: row.rowIndex,
-        originalId: row.account_id || '(blank)',
-        action: changes.length > 0 ? 'inferred_review' : 'kept',
-        detail: changes.length > 0 ? changes.join('; ') : 'Unchanged',
-      });
-
-      cleaned.push({
-        rowIndex: row.rowIndex,
-        account_id: accountId,
-        account_name: accountName,
-        order_date: dateStr,
-        quantity: qtyStr,
-        unit: unitStr,
-        contact_email: emailStr,
-      });
-    }
-
-    setManualRows(cleaned);
-    setReconciliation(log);
+    // R2-01: Always derive from immutable baseRows so repeated runs and switching modes stay exact
+    const result = buildReconciledImport(baseRows, { fixWarnings });
+    setReconciled(result);
     setInferredReviewed(false);
+    setCheckedItems((prev) => ({ ...prev, signoff: false, hypercare: false }));
   };
 
   const downloadCleanedCsv = () => {
@@ -245,10 +169,10 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
       `Scope: ${[scopeOrders && 'Orders', scopeInventory && 'Inventory', scopePricing && 'Pricing'].filter(Boolean).join(', ')}`,
       '',
       `## Separate Readiness Gates`,
-      `- Data validated: ${readiness.dataReady ? 'YES' : `NO (${readiness.blockingCount} blocking errors)`}`,
+      `- Data validated: ${readiness.dataReady ? 'YES' : `NO (${readiness.blockingCount} blocking errors, ${readiness.unresolvedProposedCount} unreviewed proposed rows)`}`,
       `- Launch approved: ${readiness.launchReady ? 'YES' : `NO (${readiness.remainingTasks} launch tasks remaining)`}`,
       `- Status: ${readiness.statusLabel}`,
-      `- Rows: ${parsed.rows.length} input → ${normalizedRows.length} current`,
+      `- Rows: ${baseRows.length} original input → ${normalizedRows.length} current`,
       `- Warnings: ${readiness.warningCount}`,
       '',
       `## Readiness Checklist (backup/sandbox pre-checked as simulated)`,
@@ -260,8 +184,10 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
     downloadTextFile('foothill-golive-checklist.md', md, 'text/markdown;charset=utf-8');
   };
 
-  const inferredCount = reconciliation.filter((r) => r.action === 'inferred_review').length;
-  const mergedCount = reconciliation.filter((r) => r.action === 'merged_duplicate').length;
+  const reconciliation = reconciled?.log ?? [];
+  const mergedCount = reconciled?.mergedCount ?? 0;
+  const modifiedCount = reconciled?.modifiedCount ?? 0;
+  const proposedCount = reconciled?.proposedCount ?? 0;
 
   return (
     <ModuleShell
@@ -270,22 +196,21 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="I supported system testing, defect follow-up, go-live checks and training. This sample applies those skills to a fictional migration."
+      experienceNote="I’ve helped test new systems and train the people using them. In this example, check which records need a decision before the customer can go live."
       simulatedBadge="Client-side only · Zero uploads"
       howItWorks={{
         logic: [
           'CSV parsing runs strictly in browser memory using FileReader — imported files never leave your device.',
-          'Data validation and launch approval are computed separately: clearing blocking errors validates the data, while launch stays pending until every required checklist item is checked.',
-          'Clean CSV export is disabled whenever blocking errors remain; an Issues CSV is offered instead so unresolved rows are never silently discarded.',
-          'Auto-fixes log every merged duplicate and every inferred placeholder value into the row reconciliation table.',
+          'Every cleanup pass derives output rows and the cumulative reconciliation log from the immutable original source rows, linking merged duplicates to their survivor row.',
+          'Proposed placeholder values (blank IDs, defaulted quantities, unknown units) keep both clean export and launch approval locked until explicitly reviewed.',
         ],
         assumptions: [
           'Duplicate detection keys on Account ID + normalized order date.',
-          'Backup and sandbox items start checked as simulated sample progress; sign-off and hypercare remain unchecked until approved.',
+          'Backup and sandbox items start checked as simulated sample progress; sign-off and hypercare reset whenever source rows or mappings change.',
         ],
         limits: [
-          'Inferred dates, placeholder IDs, and positive quantities are strictly for demo review and must never be used in live cutovers without source confirmation.',
-          'Dataset uses a fictional company (synthetic seed 20261229).',
+          'Proposed dates, placeholder IDs, and defaulted positive quantities are strictly for demo review and are not verified customer order data.',
+          'All sample records and migration steps are fictional (synthetic seed 20261229).',
         ],
       }}
     >
@@ -423,9 +348,7 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
                   setCsvText(MESSY_SAMPLE_CSV);
                   setSourceLabel('Built-in messy sample (8 rows)');
                   setMapping(suggestFieldMapping(parseCsvText(MESSY_SAMPLE_CSV).headers));
-                  setManualRows(null);
-                  setReconciliation([]);
-                  setInferredReviewed(false);
+                  resetSignoffForDataChange();
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#4a6172] text-[#e8eef2] hover:border-[#ffc65c] cursor-pointer"
               >
@@ -440,9 +363,7 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
             value={csvText}
             onChange={(e) => {
               setCsvText(e.target.value);
-              setManualRows(null);
-              setReconciliation([]);
-              setInferredReviewed(false);
+              resetSignoffForDataChange();
               setMapping(suggestFieldMapping(parseCsvText(e.target.value).headers));
               setSourceLabel('Edited directly in browser');
             }}
@@ -498,8 +419,7 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
                           value={mapping[field.key]}
                           onChange={(e) => {
                             setMapping((prev) => ({ ...prev, [field.key]: e.target.value }));
-                            setManualRows(null);
-                            setReconciliation([]);
+                            resetSignoffForDataChange();
                           }}
                           className="px-2.5 py-1.5 rounded-md bg-[#0e171f] border border-[#4a6172] text-xs text-[#e8eef2]"
                         >
@@ -559,11 +479,18 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
             </div>
           </div>
 
-          {issues.length === 0 ? (
+          {issues.length === 0 && unresolvedProposedCount === 0 ? (
             <div className="bg-[#17232e] border border-[#7fd6c2]/50 rounded-lg p-5 space-y-2">
-              <StatusLabel tone="ok" label="Data validated — zero blocking errors or warnings" />
+              <StatusLabel tone="ok" label="Data validated — zero blocking errors or unreviewed proposals" />
               <p className="text-xs text-[#9eb1bf]">
                 Next step: open Readiness Kit to complete remaining launch approvals and download the reconciled CSV.
+              </p>
+            </div>
+          ) : issues.length === 0 && unresolvedProposedCount > 0 ? (
+            <div className="bg-[#17232e] border border-[#ffc65c]/60 rounded-lg p-5 space-y-2">
+              <StatusLabel tone="warn" label={`${unresolvedProposedCount} rows contain proposed placeholder values — review required`} />
+              <p className="text-xs text-[#9eb1bf]">
+                No syntax errors remain, but defaulted IDs, quantities, dates, or units are proposed values (not confirmed customer data). Review the table below before clean export and launch approval unlock.
               </p>
             </div>
           ) : (
@@ -600,26 +527,31 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
             </div>
           )}
 
-          {/* Row reconciliation table */}
+          {/* Row reconciliation table (always derived from immutable source rows) */}
           {reconciliation.length > 0 && (
             <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg overflow-hidden">
               <div className="px-4 py-3 border-b border-[#4a6172]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-[#e8eef2]">
-                  Reconciliation: {parsed.rows.length} input rows → {normalizedRows.length} output rows ({mergedCount} merged duplicate, {inferredCount} inferred/modified)
+                  Source-to-output log: {baseRows.length} original rows → {normalizedRows.length} output rows ({mergedCount} merged duplicate, {modifiedCount} modified, {proposedCount} with proposed values)
                 </span>
-                {inferredCount > 0 && (
+                {proposedCount > 0 && (
                   <label className="inline-flex items-center gap-2 text-[#ffc65c] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={inferredReviewed}
-                      onChange={(e) => setInferredReviewed(e.target.checked)}
+                      onChange={(e) => {
+                        setInferredReviewed(e.target.checked);
+                        if (!e.target.checked) {
+                          setCheckedItems((prev) => ({ ...prev, signoff: false, hypercare: false }));
+                        }
+                      }}
                       className="accent-[#ffc65c]"
                     />
                     <span>I reviewed proposed placeholder values</span>
                   </label>
                 )}
               </div>
-              <div className="overflow-x-auto max-h-[240px] overflow-y-auto">
+              <div className="overflow-x-auto max-h-[260px] overflow-y-auto">
                 <table className="w-full text-xs">
                   <thead className="border-b border-[#4a6172]/30 text-[#9eb1bf]">
                     <tr>
@@ -636,8 +568,16 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
                         <td className="px-4 py-2 font-mono text-[#9eb1bf]">{rec.originalId}</td>
                         <td className="px-4 py-2">
                           <StatusLabel
-                            tone={rec.action === 'merged_duplicate' ? 'warn' : rec.action === 'inferred_review' ? 'info' : 'ok'}
-                            label={rec.action === 'merged_duplicate' ? 'Merged' : rec.action === 'inferred_review' ? 'Modified' : 'Kept'}
+                            tone={rec.action === 'merged_duplicate' ? 'warn' : rec.action === 'proposed_review' ? 'warn' : rec.action === 'modified' ? 'info' : 'ok'}
+                            label={
+                              rec.action === 'merged_duplicate'
+                                ? `Merged → #${rec.survivorRow}`
+                                : rec.action === 'proposed_review'
+                                  ? 'Proposed (review)'
+                                  : rec.action === 'modified'
+                                    ? 'Normalized'
+                                    : 'Kept'
+                            }
                           />
                         </td>
                         <td className="px-4 py-2 text-[#e8eef2]">{rec.detail}</td>
@@ -666,16 +606,22 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-4">
                 <StatusLabel
-                  tone={readiness.dataReady ? 'ok' : 'error'}
-                  label={readiness.dataReady ? `Data validated (${warningIssues.length} warnings)` : `Data blocked (${blockingIssues.length} blocking)`}
+                  tone={readiness.dataReady ? 'ok' : blockingIssues.length > 0 ? 'error' : 'warn'}
+                  label={
+                    readiness.dataReady
+                      ? `Data validated (${warningIssues.length} ${warningIssues.length === 1 ? 'warning' : 'warnings'})`
+                      : blockingIssues.length > 0
+                        ? `Data blocked (${blockingIssues.length} blocking)`
+                        : `Review required (${readiness.unresolvedProposedCount} proposed ${readiness.unresolvedProposedCount === 1 ? 'row' : 'rows'})`
+                  }
                 />
                 <StatusLabel
                   tone={readiness.launchReady ? 'ok' : 'warn'}
-                  label={readiness.launchReady ? 'Launch approved' : `Launch pending (${readiness.remainingTasks} tasks left)`}
+                  label={readiness.launchReady ? 'Launch approved' : `Launch pending (${readiness.remainingTasks} ${readiness.remainingTasks === 1 ? 'task' : 'tasks'} left)`}
                 />
               </div>
               <p className="text-xs text-[#9eb1bf]">
-                {customerName} · {parsed.rows.length} input → {normalizedRows.length} current rows · Target {goLiveDate}
+                {customerName} · {baseRows.length} original input → {normalizedRows.length} current rows · Target {goLiveDate}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -693,7 +639,13 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
                 type="button"
                 disabled={!readiness.dataReady}
                 onClick={downloadCleanedCsv}
-                title={!readiness.dataReady ? 'Resolve all blocking errors before exporting clean CSV' : 'Download validated CSV'}
+                title={
+                  !readiness.dataReady
+                    ? blockingIssues.length > 0
+                      ? 'Resolve all blocking errors before exporting clean CSV'
+                      : 'Review proposed placeholder values in Validation before exporting clean CSV'
+                    : 'Download validated CSV'
+                }
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md ${
                   readiness.dataReady
                     ? 'bg-[#ffc65c] text-[#0e171f] cursor-pointer'
@@ -701,7 +653,13 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
                 }`}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{readiness.dataReady ? 'Download cleaned CSV' : 'Clean CSV locked (blockers)'}</span>
+                <span>
+                  {readiness.dataReady
+                    ? 'Download cleaned CSV'
+                    : blockingIssues.length > 0
+                      ? 'Clean CSV locked (blockers)'
+                      : 'Clean CSV locked (review proposed)'}
+                </span>
               </button>
               <button
                 type="button"

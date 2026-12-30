@@ -196,16 +196,17 @@ END_PROGRAM`;
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="Built from operator judgment and PLC diagnostics (not PLC authorship). Acknowledging an alarm never clears the underlying condition; clearing a fault moves it to Returned-to-Normal history."
+      experienceNote="I’ve traced faults from operator screens to equipment on the floor. In this simulation, compare a valve command with the feedback and see what happens when a sensor fails."
       simulatedBadge="Simulated PLC / Cellar model"
       howItWorks={{
         logic: [
-          'Separates four alarm states: Active Condition (unacked), Active Condition (acked — still faulted!), Returned-to-Normal (unacked latch), and Acknowledged History.',
-          'Displays requested valve output separately from simulated physical/observed valve position so reversed signals are immediately visible.',
-          'Injecting Failed Sensor forces both cooling valves to 0% (fail-safe) and blocks manual reopening until cleared.',
+          'Acknowledging an alarm never clears the fault condition — clearing the fault moves it to Returned-to-Normal history.',
+          'Selecting a different fault replaces the current active condition and records the prior condition as returned to normal.',
+          'When communications are lost, live feedback is shown separately from the last known controller request.',
+          'Injecting Failed Sensor closes both cooling valves immediately and blocks manual reopening until cleared.',
         ],
         assumptions: [
-          'Structured-text code is an illustration matching this browser model, not real deployable PLC code.',
+          'Structured-text code is an illustration matching this browser model, not deployable PLC code.',
         ],
         limits: [
           'Simulated thermal response belongs strictly to this browser model and does not represent live hardware.',
@@ -305,8 +306,12 @@ END_PROGRAM`;
               <thead>
                 <tr className="text-[#9eb1bf] font-sans border-b border-[#4a6172]/30">
                   <th className="pb-1.5 text-left font-medium">Cooling Zone</th>
-                  <th className="pb-1.5 text-right font-medium">Requested (PLC)</th>
-                  <th className="pb-1.5 text-right font-medium">Observed (Model)</th>
+                  <th className="pb-1.5 text-right font-medium">
+                    {active.fault === 'lost_comm' ? 'Last Known Req.' : 'Controller Req.'}
+                  </th>
+                  <th className="pb-1.5 text-right font-medium">
+                    {active.fault === 'lost_comm' ? 'Live Feedback' : 'Observed (Model)'}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -314,14 +319,14 @@ END_PROGRAM`;
                   <td className="pt-1.5 text-[#e8eef2]">Lower Jacket</td>
                   <td className="pt-1.5 text-right text-[#7fd6c2]">{active.lowerValvePct}%</td>
                   <td className={`pt-1.5 text-right font-semibold ${observedLower !== active.lowerValvePct ? 'text-[#f08080]' : 'text-[#7fd6c2]'}`}>
-                    {active.fault === 'lost_comm' ? 'UNKNOWN' : `${observedLower}%`}
+                    {active.fault === 'lost_comm' ? 'NO LIVE DATA' : `${observedLower}%`}
                   </td>
                 </tr>
                 <tr>
                   <td className="pt-1 text-[#e8eef2]">Upper Jacket</td>
                   <td className="pt-1 text-right text-[#ffc65c]">{active.upperValvePct}%</td>
                   <td className={`pt-1 text-right font-semibold ${observedUpper !== active.upperValvePct ? 'text-[#f08080]' : 'text-[#ffc65c]'}`}>
-                    {active.fault === 'lost_comm' ? 'UNKNOWN' : `${observedUpper}%`}
+                    {active.fault === 'lost_comm' ? 'NO LIVE DATA' : `${observedUpper}%`}
                   </td>
                 </tr>
               </tbody>
@@ -398,7 +403,10 @@ END_PROGRAM`;
           </div>
 
           <div className="space-y-2 pt-2 border-t border-[#4a6172]/30">
-            <div className="text-xs font-medium text-[#9eb1bf]">Fault injection ({active.id})</div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="text-xs font-medium text-[#9eb1bf]">Fault injection ({active.id})</div>
+              <span className="text-[11px] text-[#9eb1bf]/80">Selecting another fault replaces the active one</span>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {(
                 [

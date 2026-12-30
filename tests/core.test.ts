@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DATASET_SEED, generateSharedDataset } from '../src/data/seed.ts';
 import {
+  KPI_CUTOFF_DAY,
   applyTankFault,
   buildNormalizedRows,
   buildProductionPlan,
+  buildReconciledImport,
   canTransitionState,
   computeOpsKpis,
   evaluateApiRetry,
@@ -69,6 +71,41 @@ test('Go-Live: data validation and launch approval are evaluated separately', ()
   const blocked = evaluateLaunchReadiness(withBlocking, 1, [true, true, true, true]);
   assert.equal(blocked.dataReady, false);
   assert.equal(blocked.launchReady, false);
+
+  // R2-01 & R2-02: Immutable source rows across repeated passes + proposed-value gate
+  const messyCsv = `Cust_ID,Company,Ship Date,Qty,UOM,Buyer Email
+ACCT-1001,Cedar Taproom,12/14/2026,24,cases,maya@cedar.example
+ACCT-1002,Mill Bottles,2026-12-15,12,cs,jordan@mill.example
+ACCT-1001,Cedar Taproom,2026-12-14,24,cs,maya@cedar.example
+ACCT-1003,,15-Dec-2026,8,barrels,elena@riverbend.example
+ACCT-1004,Copper Market,not-a-date,15,gallons,devon@copper.example
+ACCT-1005,Pine Provisions,2026-12-16,-5,bx,caleb@pine.example
+,Summit Public House,12/17/2026,18,cs,bad-email-format
+ACCT-1007,Harbor Cellars,2026-12-18,30,gal,hannah@harbor.example`;
+  const messyParsed = parseCsvText(messyCsv);
+  const baseRows = buildNormalizedRows(messyParsed, suggestFieldMapping(messyParsed.headers));
+
+  const pass1 = buildReconciledImport(baseRows, { fixWarnings: true });
+  const pass2 = buildReconciledImport(baseRows, { fixWarnings: true });
+  assert.equal(baseRows.length, 8);
+  assert.equal(pass1.cleanedRows.length, 7);
+  assert.equal(pass1.mergedCount, 1);
+  assert.deepEqual(pass1, pass2, 'repeated cleanup from immutable source stays identical');
+  const row3Entry = pass1.log.find((e) => e.originalRow === 3);
+  assert.equal(row3Entry?.action, 'merged_duplicate');
+  assert.equal(row3Entry?.survivorRow, 1);
+  const row7Entry = pass1.log.find((e) => e.originalRow === 7);
+  assert.equal(row7Entry?.originalId, '(blank)');
+  assert.ok(pass1.proposedCount >= 4, 'flags proposed blank ID/name/date/qty/unit');
+
+  // Even with zero blocking errors and every launch task checked, unresolved proposals keep BOTH gates closed
+  const postIssues = validateNormalizedRows(pass1.cleanedRows);
+  const gatedByProposed = evaluateLaunchReadiness(postIssues, pass1.cleanedRows.length, [true, true, true, true], pass1.proposedCount);
+  assert.equal(gatedByProposed.dataReady, false);
+  assert.equal(gatedByProposed.launchReady, false);
+  const afterReview = evaluateLaunchReadiness(postIssues, pass1.cleanedRows.length, [true, true, true, true], 0);
+  assert.equal(afterReview.dataReady, true);
+  assert.equal(afterReview.launchReady, true);
 });
 
 test('Integration Debugger: tracks lastOutcomeKind, supports timeout-after-accept reconciliation, stays idempotent', () => {
@@ -165,14 +202,83 @@ test('Ops KPI: matches exact fixture without double-counting multi-event batches
   assert.equal(kpi.yieldPct, 95);
   assert.equal(kpi.scheduleAttainmentPct, 50);
   assert.equal(kpi.totalDowntimeHours, 3);
+
+  // R2-03: In-progress batch ending AFTER cutoff returns null yield and null attainment (not 100%)
+  const futureWip = computeOpsKpis(
+    [
+      {
+        id: 'B-26-024',
+        productId: 'ridge-lager',
+        productName: 'Ridge Lager',
+        tankId: 'FV-03',
+        startDate: '2026-12-17',
+        endDate: '2026-12-30',
+        startDay: 77,
+        endDay: 90,
+        plannedVolumeBbl: 120,
+        actualVolumeBbl: 114,
+        status: 'In Progress',
+        onSchedule: true,
+      },
+    ],
+    [],
+    [{ id: 'FV-03', name: 'FV-03', type: 'Fermenter', capacityBbl: 120, zone: 'A' }],
+    { daysWindow: 30, productId: 'ridge-lager', tankId: 'FV-03', cutoffDay: KPI_CUTOFF_DAY },
+  );
+  assert.equal(futureWip.completedBatches.length, 0);
+  assert.equal(futureWip.dueBatches.length, 0);
+  assert.equal(futureWip.wipBatches.length, 1);
+  assert.equal(futureWip.yieldPct, null);
+  assert.equal(futureWip.scheduleAttainmentPct, null);
+
+  // Overdue open batch counts as a due miss
+  const overdueWip = computeOpsKpis(
+    [
+      {
+        id: 'B-OVERDUE',
+        productId: 'ridge-lager',
+        productName: 'Ridge Lager',
+        tankId: 'FV-03',
+        startDate: '2026-12-10',
+        endDate: '2026-12-25',
+        startDay: 70,
+        endDay: 85,
+        plannedVolumeBbl: 120,
+        actualVolumeBbl: 0,
+        status: 'In Progress',
+        onSchedule: false,
+      },
+    ],
+    [],
+    [{ id: 'FV-03', name: 'FV-03', type: 'Fermenter', capacityBbl: 120, zone: 'A' }],
+    { daysWindow: 30, productId: 'ridge-lager', tankId: 'FV-03', cutoffDay: KPI_CUTOFF_DAY },
+  );
+  assert.equal(overdueWip.dueBatches.length, 1);
+  assert.equal(overdueWip.overdueOpenCount, 1);
+  assert.equal(overdueWip.scheduleAttainmentPct, 0);
+  assert.equal(overdueWip.yieldPct, null);
 });
 
-test('Planner: respects zero double-booking, CIP gap, and identifies first affected batch', () => {
+test('Planner: respects zero double-booking, CIP gap, and distinguishes early-insufficient vs late receipt (R2-07)', () => {
   const ds = generateSharedDataset(DATASET_SEED);
   const baseline = buildProductionPlan(ds.products, ds.materials, ds.tanks, 0, 'baseline');
   assert.equal(baseline.invariants.hasDoubleBooking, false);
   assert.equal(baseline.invariants.hasCipViolation, false);
   assert.ok(baseline.materials.some((m) => m.firstAffectedBatchId !== null || m.shortageDay === null));
+
+  const malt = baseline.materials.find((m) => m.materialId === 'MAT-MALT')!;
+  if (malt.shortageDay !== null && malt.replenishmentDay <= malt.shortageDay) {
+    assert.equal(malt.shortageClass, 'early_insufficient');
+    assert.match(malt.recoveryAction, /already arrived/i);
+  }
+
+  const lateHops = buildProductionPlan(ds.products, ds.materials, ds.tanks, 0, 'late_hops');
+  const hops = lateHops.materials.find((m) => m.materialId === 'MAT-HOPS')!;
+  assert.equal(hops.replenishmentDay, 32); // day 33 (1-based)
+  if (hops.shortageDay !== null && hops.replenishmentDay > hops.shortageDay) {
+    assert.ok(hops.shortageClass === 'late_sufficient' || hops.shortageClass === 'late_insufficient');
+    assert.match(hops.recoveryAction, /arrives late/i);
+  }
 
   const tankDown = buildProductionPlan(ds.products, ds.materials, ds.tanks, 20, 'tank_down');
   assert.equal(tankDown.invariants.hasDoubleBooking, false);
