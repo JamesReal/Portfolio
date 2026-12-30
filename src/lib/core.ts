@@ -1,0 +1,1151 @@
+/**
+ * Pure domain logic and calculations shared across all 7 modules and unit tests.
+ * Zero React or browser-DOM dependencies so `tests/core.test.ts` runs directly in Node.
+ */
+
+import type { Batch, Customer, Material, PlantEvent, Product, Tank } from '../data/seed.ts';
+
+// ---------------------------------------------------------------------------
+// Module 1: Tank-Cooling Case File
+// ---------------------------------------------------------------------------
+
+export interface CoolingPoint {
+  minute: number;
+  label: string;
+  tempF: number;
+  setpointF: number;
+  upperValveCmd: number; // % open sent by PLC logic
+  lowerValveCmd: number; // % open sent by PLC logic
+  hmiUpperDisplay: number; // % shown on HMI
+  hmiLowerDisplay: number; // % shown on HMI
+}
+
+/**
+ * Generates deterministic temperature & valve trend for FV-03.
+ * Fault ONLY occurs when fillPercent <= 55% AND fixApplied === false,
+ * because the overwritten expression routes cooling demand to the UPPER
+ * jacket (above the liquid line!) instead of the LOWER jacket.
+ */
+export function simulateCaseFileTrend(
+  fillPercent: number,
+  fixApplied: boolean,
+): CoolingPoint[] {
+  const isPartialFill = fillPercent <= 55;
+  const faultActive = isPartialFill && !fixApplied;
+  const setpointF = 34.0;
+  const points: CoolingPoint[] = [];
+
+  let temp = 46.0;
+  for (let i = 0; i <= 12; i++) {
+    const minute = i * 30;
+    const hour = 6 + Math.floor(minute / 60);
+    const min = minute % 60;
+    const label = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+
+    const error = temp - setpointF;
+    const demand = Math.max(0, Math.min(100, Math.round(error * 14)));
+
+    // Intended behavior: lower jacket cools liquid first; upper assists only when > 65% full
+    const intendedLower = demand;
+    const intendedUpper = isPartialFill ? 0 : Math.round(demand * 0.7);
+
+    // Faulty overwritten expression reverses lower and upper valve outputs
+    const actualLower = fixApplied ? intendedLower : intendedUpper;
+    const actualUpper = fixApplied ? intendedUpper : intendedLower;
+
+    // HMI was NOT updated when the PLC expression changed, so HMI still displays intended values
+    const hmiLowerDisplay = intendedLower;
+    const hmiUpperDisplay = intendedUpper;
+
+    points.push({
+      minute,
+      label,
+      tempF: Math.round(temp * 10) / 10,
+      setpointF,
+      upperValveCmd: actualUpper,
+      lowerValveCmd: actualLower,
+      hmiUpperDisplay,
+      hmiLowerDisplay,
+    });
+
+    // Thermal step: liquid only absorbs cooling from submerged jacket(s)
+    const coolingPower = isPartialFill
+      ? faultActive
+        ? 0.05 // Upper jacket is in headspace above beer -> negligible cooling!
+        : actualLower * 0.022
+      : (actualLower * 0.015 + actualUpper * 0.012);
+
+    const ambientGain = 0.28;
+    temp = Math.max(setpointF - 0.2, Math.min(52, temp - coolingPower + ambientGain));
+  }
+
+  return points;
+}
+
+// ---------------------------------------------------------------------------
+// Module 2: Customer Go-Live Kit (CSV Parsing & Validation)
+// ---------------------------------------------------------------------------
+
+export interface RawCsvRow {
+  rowIndex: number; // 1-based data row number
+  values: string[];
+}
+
+export interface ParsedCsv {
+  headers: string[];
+  rows: RawCsvRow[];
+}
+
+export function parseCsvText(csvText: string): ParsedCsv {
+  const lines = csvText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .filter((l) => l.trim().length > 0);
+
+  if (lines.length === 0) return { headers: [], rows: [] };
+
+  const splitLine = (line: string): string[] => {
+    const out: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    out.push(current.trim());
+    return out;
+  };
+
+  const headers = splitLine(lines[0]);
+  const rows = lines.slice(1).map((line, idx) => ({
+    rowIndex: idx + 1,
+    values: splitLine(line),
+  }));
+
+  return { headers, rows };
+}
+
+export const TARGET_FIELDS = [
+  { key: 'account_id', label: 'Account ID', required: true },
+  { key: 'account_name', label: 'Account Name', required: true },
+  { key: 'order_date', label: 'Order Date (YYYY-MM-DD)', required: true },
+  { key: 'quantity', label: 'Order Quantity', required: true },
+  { key: 'unit', label: 'Unit (bbl / gal / cs)', required: true },
+  { key: 'contact_email', label: 'Contact Email', required: false },
+] as const;
+
+export type TargetFieldKey = (typeof TARGET_FIELDS)[number]['key'];
+
+export function suggestFieldMapping(headers: string[]): Record<TargetFieldKey, string> {
+  const lowerHeaders = headers.map((h) => ({ raw: h, norm: h.toLowerCase().replace(/[^a-z0-9]/g, '') }));
+  const findMatch = (candidates: string[]) => {
+    for (const c of candidates) {
+      const exact = lowerHeaders.find((h) => h.norm === c);
+      if (exact) return exact.raw;
+    }
+    for (const c of candidates) {
+      const partial = lowerHeaders.find((h) => h.norm.includes(c));
+      if (partial) return partial.raw;
+    }
+    return '';
+  };
+
+  return {
+    account_id: findMatch(['accountid', 'custid', 'customerid', 'id', 'acct']),
+    account_name: findMatch(['accountname', 'customername', 'company', 'customer', 'name', 'acctname']),
+    order_date: findMatch(['orderdate', 'shipdate', 'date', 'created']),
+    quantity: findMatch(['quantity', 'qty', 'volume', 'amount', 'count']),
+    unit: findMatch(['unit', 'uom', 'measure', 'units']),
+    contact_email: findMatch(['contactemail', 'email', 'buyeremail', 'mail']),
+  };
+}
+
+export interface ValidationIssue {
+  rowIndex: number;
+  field: TargetFieldKey;
+  severity: 'blocking' | 'warning';
+  message: string;
+  currentValue: string;
+  suggestedFix: string;
+}
+
+export interface NormalizedImportRow {
+  rowIndex: number;
+  account_id: string;
+  account_name: string;
+  order_date: string;
+  quantity: string;
+  unit: string;
+  contact_email: string;
+}
+
+export function normalizeDateString(raw: string): { value: string; valid: boolean; wasConverted: boolean } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: '', valid: false, wasConverted: false };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return { value: trimmed, valid: true, wasConverted: false };
+  }
+  const mdy = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (mdy) {
+    const [, m, d, y] = mdy;
+    const mi = Number(m);
+    const di = Number(d);
+    if (mi >= 1 && mi <= 12 && di >= 1 && di <= 31) {
+      return {
+        value: `${y}-${String(mi).padStart(2, '0')}-${String(di).padStart(2, '0')}`,
+        valid: true,
+        wasConverted: true,
+      };
+    }
+  }
+  const dmyDash = trimmed.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
+  if (dmyDash) {
+    const months: Record<string, string> = {
+      jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+      jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+    };
+    const mm = months[dmyDash[2].toLowerCase()];
+    if (mm) {
+      return {
+        value: `${dmyDash[3]}-${mm}-${String(Number(dmyDash[1])).padStart(2, '0')}`,
+        valid: true,
+        wasConverted: true,
+      };
+    }
+  }
+  return { value: trimmed, valid: false, wasConverted: false };
+}
+
+export function normalizeUnit(raw: string): { value: string; recognized: boolean; wasConverted: boolean } {
+  const norm = raw.trim().toLowerCase();
+  if (!norm) return { value: '', recognized: false, wasConverted: false };
+  if (norm === 'bbl' || norm === 'barrels' || norm === 'barrel') {
+    return { value: 'bbl', recognized: true, wasConverted: norm !== 'bbl' };
+  }
+  if (norm === 'gal' || norm === 'gallons' || norm === 'gallon') {
+    return { value: 'gal', recognized: true, wasConverted: norm !== 'gal' };
+  }
+  if (norm === 'cs' || norm === 'case' || norm === 'cases') {
+    return { value: 'cs', recognized: true, wasConverted: norm !== 'cs' };
+  }
+  return { value: norm, recognized: false, wasConverted: false };
+}
+
+export function buildNormalizedRows(
+  parsed: ParsedCsv,
+  mapping: Record<TargetFieldKey, string>,
+): NormalizedImportRow[] {
+  const idxFor = (key: TargetFieldKey) => parsed.headers.indexOf(mapping[key]);
+  const iId = idxFor('account_id');
+  const iName = idxFor('account_name');
+  const iDate = idxFor('order_date');
+  const iQty = idxFor('quantity');
+  const iUnit = idxFor('unit');
+  const iEmail = idxFor('contact_email');
+
+  return parsed.rows.map((row) => ({
+    rowIndex: row.rowIndex,
+    account_id: iId >= 0 ? (row.values[iId] ?? '') : '',
+    account_name: iName >= 0 ? (row.values[iName] ?? '') : '',
+    order_date: iDate >= 0 ? (row.values[iDate] ?? '') : '',
+    quantity: iQty >= 0 ? (row.values[iQty] ?? '') : '',
+    unit: iUnit >= 0 ? (row.values[iUnit] ?? '') : '',
+    contact_email: iEmail >= 0 ? (row.values[iEmail] ?? '') : '',
+  }));
+}
+
+export function validateNormalizedRows(rows: NormalizedImportRow[]): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const seenKeys = new Map<string, number>();
+
+  for (const row of rows) {
+    if (!row.account_id.trim()) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'account_id',
+        severity: 'blocking',
+        message: 'Blank Account ID.',
+        currentValue: '(blank)',
+        suggestedFix: `ACCT-FIX-${row.rowIndex}`,
+      });
+    }
+    if (!row.account_name.trim()) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'account_name',
+        severity: 'blocking',
+        message: 'Blank Account Name.',
+        currentValue: '(blank)',
+        suggestedFix: 'Unnamed Account (verify)',
+      });
+    }
+
+    const dupKey = `${row.account_id.trim().toUpperCase()}|${normalizeDateString(row.order_date).value}`;
+    if (row.account_id.trim() && seenKeys.has(dupKey)) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'account_id',
+        severity: 'blocking',
+        message: `Duplicate account/date record (matches row ${seenKeys.get(dupKey)}).`,
+        currentValue: row.account_id,
+        suggestedFix: 'REMOVE_ROW',
+      });
+    } else if (row.account_id.trim()) {
+      seenKeys.set(dupKey, row.rowIndex);
+    }
+
+    const dCheck = normalizeDateString(row.order_date);
+    if (!dCheck.valid) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'order_date',
+        severity: 'blocking',
+        message: 'Invalid or blank order date.',
+        currentValue: row.order_date || '(blank)',
+        suggestedFix: '2026-12-15',
+      });
+    } else if (dCheck.wasConverted) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'order_date',
+        severity: 'warning',
+        message: `Non-ISO date format; standardize to ${dCheck.value}.`,
+        currentValue: row.order_date,
+        suggestedFix: dCheck.value,
+      });
+    }
+
+    const qtyNum = Number(row.quantity);
+    if (!row.quantity.trim() || Number.isNaN(qtyNum) || qtyNum <= 0) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'quantity',
+        severity: 'blocking',
+        message: 'Quantity must be a positive number.',
+        currentValue: row.quantity || '(blank)',
+        suggestedFix: '10',
+      });
+    }
+
+    const uCheck = normalizeUnit(row.unit);
+    if (!uCheck.recognized) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'unit',
+        severity: 'warning',
+        message: `Unrecognized or blank unit "${row.unit || '(blank)'}"; standardize to bbl, gal, or cs.`,
+        currentValue: row.unit || '(blank)',
+        suggestedFix: 'cs',
+      });
+    } else if (uCheck.wasConverted) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'unit',
+        severity: 'warning',
+        message: `Mixed unit label "${row.unit}"; normalize to "${uCheck.value}".`,
+        currentValue: row.unit,
+        suggestedFix: uCheck.value,
+      });
+    }
+
+    if (row.contact_email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.contact_email.trim())) {
+      issues.push({
+        rowIndex: row.rowIndex,
+        field: 'contact_email',
+        severity: 'warning',
+        message: 'Malformed contact email address.',
+        currentValue: row.contact_email,
+        suggestedFix: '',
+      });
+    }
+  }
+
+  return issues;
+}
+
+export function isReadyForGoLive(issues: ValidationIssue[], rowCount: number): boolean {
+  if (rowCount === 0) return false;
+  return issues.every((i) => i.severity !== 'blocking');
+}
+
+// ---------------------------------------------------------------------------
+// Module 3: Integration Debugger (API Retry & Idempotency Logic)
+// ---------------------------------------------------------------------------
+
+export type FailureKind =
+  | 'expired_token'
+  | 'missing_field'
+  | 'unknown_product_code'
+  | 'rate_limit'
+  | 'timeout'
+  | 'duplicate_message'
+  | 'none';
+
+export interface ApiMessageRecord {
+  id: string;
+  orderId: string;
+  accountName: string;
+  timestamp: string;
+  failureKind: FailureKind;
+  status: 'Delivered' | 'Failed';
+  httpStatus: number;
+  attempts: number;
+  deliveredCount: number; // Must NEVER exceed 1 (idempotency!)
+  appliedFix: string | null;
+  idempotencyKey: string;
+  requestHeaders: Record<string, string>;
+  requestBody: Record<string, unknown>;
+  responseBody: Record<string, unknown>;
+}
+
+export interface RetryOutcome {
+  updated: ApiMessageRecord;
+  succeeded: boolean;
+  note: string;
+}
+
+export const REQUIRED_FIX_BY_KIND: Record<FailureKind, string> = {
+  expired_token: 'refresh_token',
+  missing_field: 'add_ship_to_zip',
+  unknown_product_code: 'map_valid_sku',
+  rate_limit: 'backoff_retry',
+  timeout: 'increase_timeout_retry',
+  duplicate_message: 'enforce_idempotency_key',
+  none: 'none',
+};
+
+export function evaluateApiRetry(
+  msg: ApiMessageRecord,
+  selectedFix: string | null,
+): RetryOutcome {
+  // Already delivered orders are ALWAYS idempotent — never create a second order!
+  if (msg.status === 'Delivered' && msg.deliveredCount >= 1) {
+    return {
+      updated: {
+        ...msg,
+        attempts: msg.attempts + 1,
+        httpStatus: 200,
+        responseBody: {
+          status: 'already_delivered',
+          idempotentReplay: true,
+          warehouseRef: `WH-${msg.orderId}`,
+          note: 'Duplicate retry recognized by Idempotency-Key; no second order created.',
+        },
+      },
+      succeeded: true,
+      note: 'Order already delivered. Idempotency-Key prevented a duplicate warehouse order.',
+    };
+  }
+
+  const requiredFix = REQUIRED_FIX_BY_KIND[msg.failureKind];
+  if (!selectedFix || selectedFix !== requiredFix) {
+    return {
+      updated: {
+        ...msg,
+        attempts: msg.attempts + 1,
+        status: 'Failed',
+        responseBody: {
+          ...msg.responseBody,
+          retryAttempt: msg.attempts + 1,
+          error: 'Retry failed: root cause was not resolved.',
+        },
+      },
+      succeeded: false,
+      note: selectedFix
+        ? 'Selected fix did not resolve this failure mode. Check the error payload and try again.'
+        : 'Retrying without applying a fix produced the same failure.',
+    };
+  }
+
+  // Correct fix applied
+  const updatedHeaders = { ...msg.requestHeaders };
+  const updatedBody = { ...msg.requestBody };
+
+  if (selectedFix === 'refresh_token') {
+    updatedHeaders['Authorization'] = 'Bearer sim_tok_refreshed_valid';
+  } else if (selectedFix === 'add_ship_to_zip') {
+    updatedBody['shipToZip'] = '97401';
+  } else if (selectedFix === 'map_valid_sku') {
+    updatedBody['sku'] = 'FF-CI-120';
+  } else if (selectedFix === 'backoff_retry') {
+    updatedHeaders['X-Retry-Backoff-Ms'] = '1500';
+  } else if (selectedFix === 'increase_timeout_retry') {
+    updatedHeaders['X-Timeout-Ms'] = '10000';
+  } else if (selectedFix === 'enforce_idempotency_key') {
+    updatedHeaders['Idempotency-Key'] = msg.idempotencyKey;
+  }
+
+  return {
+    updated: {
+      ...msg,
+      attempts: msg.attempts + 1,
+      status: 'Delivered',
+      httpStatus: 200,
+      deliveredCount: 1, // Guaranteed single delivery
+      appliedFix: selectedFix,
+      requestHeaders: updatedHeaders,
+      requestBody: updatedBody,
+      responseBody: {
+        status: 'accepted',
+        warehouseRef: `WH-${msg.orderId}`,
+        idempotencyKey: msg.idempotencyKey,
+        duplicatePrevented: msg.failureKind === 'duplicate_message',
+      },
+    },
+    succeeded: true,
+    note:
+      msg.failureKind === 'duplicate_message'
+        ? 'Matched existing Idempotency-Key. Confirmed single delivery with zero duplicates.'
+        : `Fix applied (${selectedFix}). Simulated warehouse accepted ${msg.orderId}.`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Module 4: Ops KPI Dashboard
+// ---------------------------------------------------------------------------
+
+export interface KpiFilters {
+  daysWindow: 30 | 60 | 90;
+  productId: string; // 'ALL' or product id
+  tankId: string; // 'ALL' or tank id
+}
+
+export interface ParetoItem {
+  category: string;
+  hours: number;
+  count: number;
+  sharePct: number;
+  cumulativePct: number;
+}
+
+export interface OpsKpiSummary {
+  filteredBatches: Batch[];
+  filteredEvents: PlantEvent[];
+  downtimeEvents: PlantEvent[];
+  totalPlannedBbl: number;
+  totalActualBbl: number;
+  yieldPct: number;
+  totalDowntimeHours: number;
+  scheduleAttainmentPct: number;
+  tankUtilizationPct: number;
+  pareto: ParetoItem[];
+  recommendation: {
+    largestLoss: string;
+    evidence: string;
+    proposedTest: string;
+  };
+}
+
+export function computeOpsKpis(
+  batches: Batch[],
+  events: PlantEvent[],
+  tanks: Tank[],
+  filters: KpiFilters,
+): OpsKpiSummary {
+  const minDay = 90 - filters.daysWindow;
+
+  const filteredBatches = batches.filter((b) => {
+    if (b.endDay < minDay) return false;
+    if (filters.productId !== 'ALL' && b.productId !== filters.productId) return false;
+    if (filters.tankId !== 'ALL' && b.tankId !== filters.tankId) return false;
+    return true;
+  });
+
+  const batchIds = new Set(filteredBatches.map((b) => b.id));
+  const filteredEvents = events.filter((ev) => batchIds.has(ev.batchId));
+  const downtimeEvents = filteredEvents.filter((ev) => ev.type === 'Downtime');
+
+  const totalPlannedBbl =
+    Math.round(filteredBatches.reduce((sum, b) => sum + b.plannedVolumeBbl, 0) * 10) / 10;
+  const totalActualBbl =
+    Math.round(filteredBatches.reduce((sum, b) => sum + b.actualVolumeBbl, 0) * 10) / 10;
+
+  const yieldPct = totalPlannedBbl > 0 ? Math.round((totalActualBbl / totalPlannedBbl) * 1000) / 10 : 0;
+  const totalDowntimeHours =
+    Math.round(downtimeEvents.reduce((sum, e) => sum + e.durationHours, 0) * 10) / 10;
+
+  const onScheduleCount = filteredBatches.filter((b) => b.onSchedule).length;
+  const scheduleAttainmentPct =
+    filteredBatches.length > 0 ? Math.round((onScheduleCount / filteredBatches.length) * 1000) / 10 : 0;
+
+  const activeTankCount = filters.tankId === 'ALL' ? tanks.length : 1;
+  const availableTankDays = activeTankCount * filters.daysWindow;
+  const occupiedTankDays = filteredBatches.reduce((sum, b) => {
+    const start = Math.max(b.startDay, minDay);
+    const end = Math.min(90, b.endDay);
+    return sum + Math.max(0, end - start);
+  }, 0);
+
+  const tankUtilizationPct =
+    availableTankDays > 0 ? Math.round((occupiedTankDays / availableTankDays) * 1000) / 10 : 0;
+
+  // Build Downtime Pareto
+  const grouped = new Map<string, { hours: number; count: number }>();
+  for (const ev of downtimeEvents) {
+    const prev = grouped.get(ev.category) ?? { hours: 0, count: 0 };
+    grouped.set(ev.category, {
+      hours: Math.round((prev.hours + ev.durationHours) * 10) / 10,
+      count: prev.count + 1,
+    });
+  }
+
+  const sorted = Array.from(grouped.entries()).sort((a, b) => b[1].hours - a[1].hours);
+  let cumulative = 0;
+  const pareto: ParetoItem[] = sorted.map(([category, info]) => {
+    const sharePct = totalDowntimeHours > 0 ? Math.round((info.hours / totalDowntimeHours) * 1000) / 10 : 0;
+    cumulative = Math.min(100, Math.round((cumulative + sharePct) * 10) / 10);
+    return {
+      category,
+      hours: info.hours,
+      count: info.count,
+      sharePct,
+      cumulativePct: cumulative,
+    };
+  });
+
+  // Rule-based recommendation derived directly from filtered results
+  const top = pareto[0];
+  let recommendation: OpsKpiSummary['recommendation'];
+
+  if (!top) {
+    recommendation = {
+      largestLoss: 'No downtime logged in current filter window',
+      evidence: `${filteredBatches.length} batches selected with ${totalDowntimeHours.toFixed(1)} downtime hours.`,
+      proposedTest: 'Widen the date window or clear tank/product filters to compare loss drivers.',
+    };
+  } else if (top.category === 'Cooling Valve Fault') {
+    recommendation = {
+      largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
+      evidence: `${top.count} events recorded across the filtered window. Check FV-03 partial-fill runs first.`,
+      proposedTest: 'Audit PLC-to-HMI cooling valve expressions and run a 2-hour partial-fill step test.',
+    };
+  } else if (top.category === 'CIP Changeover Overrun') {
+    recommendation = {
+      largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
+      evidence: `${top.count} changeovers ran past target duration across ${filteredBatches.length} batches.`,
+      proposedTest: 'Time caustic/rinse phases on the next 3 turnarounds and sequence like-products together.',
+    };
+  } else if (top.category === 'Canning Line Jam') {
+    recommendation = {
+      largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
+      evidence: `${top.count} stoppages accounted for ${top.sharePct}% of filtered downtime.`,
+      proposedTest: 'Log jam location (depal, filler, seamer) for 1 week and adjust guide-rail clearance.',
+    };
+  } else {
+    recommendation = {
+      largestLoss: `${top.category} (${top.hours.toFixed(1)} hrs, ${top.sharePct}% of downtime)`,
+      evidence: `${top.count} occurrences totaling ${top.hours.toFixed(1)} hrs in the selected slice.`,
+      proposedTest: 'Pair an operator checklist with sensor drift limits and review after 5 batches.',
+    };
+  }
+
+  return {
+    filteredBatches,
+    filteredEvents,
+    downtimeEvents,
+    totalPlannedBbl,
+    totalActualBbl,
+    yieldPct,
+    totalDowntimeHours,
+    scheduleAttainmentPct,
+    tankUtilizationPct,
+    pareto,
+    recommendation,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Module 5: Demand-to-Production Planner
+// ---------------------------------------------------------------------------
+
+export type PlannerScenario = 'baseline' | 'tank_down' | 'late_hops' | 'ipa_spike';
+
+export interface ScheduledTankBatch {
+  id: string;
+  tankId: string;
+  productId: string;
+  productName: string;
+  startDay: number; // 0..83 (12 weeks = 84 days)
+  endDay: number; // exclusive batch end
+  cipEndDay: number; // endDay + 1 cleaning gap day
+  volumeBbl: number;
+}
+
+export interface MaterialProjection {
+  materialId: string;
+  name: string;
+  unit: string;
+  startingStock: number;
+  effectiveLeadTimeDays: number;
+  totalRequired: number;
+  endingBalance: number;
+  shortageDay: number | null; // day index (0..83) when balance drops < 0
+  shortageQty: number;
+}
+
+export interface PlannerResult {
+  horizonDays: number;
+  availableTanks: string[];
+  disabledTank: string | null;
+  demandByProduct: Array<{
+    productId: string;
+    productName: string;
+    demandBbl: number;
+    scheduledBbl: number;
+    unmetBbl: number;
+  }>;
+  totalDemandBbl: number;
+  totalScheduledBbl: number;
+  totalUnmetBbl: number;
+  schedule: ScheduledTankBatch[];
+  materials: MaterialProjection[];
+  invariants: {
+    hasDoubleBooking: boolean;
+    hasCipViolation: boolean;
+  };
+}
+
+export function buildProductionPlan(
+  products: Product[],
+  materials: Material[],
+  tanks: Tank[],
+  upliftPct: number,
+  scenario: PlannerScenario,
+): PlannerResult {
+  const horizonDays = 84; // 12 weeks
+  const disabledTank = scenario === 'tank_down' ? 'FV-03' : null;
+  const fermenters = tanks.filter((t) => t.type === 'Fermenter' && t.id !== disabledTank);
+  const availableTankIds = fermenters.map((t) => t.id);
+
+  // Calculate 12-week demand per product
+  const demandTargets = products.map((p) => {
+    const spikeMult = scenario === 'ipa_spike' && p.id === 'canal-ipa' ? 1.4 : 1.0;
+    const upliftMult = 1 + upliftPct / 100;
+    const demandBbl = Math.round(p.baseWeeklyDemandBbl * 12 * upliftMult * spikeMult);
+    return { product: p, demandBbl, remainingBbl: demandBbl };
+  });
+
+  // Track next available day per tank (ensuring zero double booking + 1-day CIP gap)
+  const nextFreeDay = new Map<string, number>();
+  for (const t of fermenters) nextFreeDay.set(t.id, 0);
+
+  const schedule: ScheduledTankBatch[] = [];
+  let seq = 1;
+
+  // Greedy earliest-finish assignment honoring 1-day CIP cleaning gap after every batch
+  let madeProgress = true;
+  while (madeProgress) {
+    madeProgress = false;
+    // Prioritize product with highest remaining demand
+    demandTargets.sort((a, b) => b.remainingBbl - a.remainingBbl);
+    const target = demandTargets.find((d) => d.remainingBbl >= 60);
+    if (!target) break;
+
+    // Pick fermenter available earliest
+    let bestTankId = availableTankIds[0];
+    let bestStart = nextFreeDay.get(bestTankId) ?? 0;
+    for (const tid of availableTankIds) {
+      const candidate = nextFreeDay.get(tid) ?? 0;
+      if (candidate < bestStart) {
+        bestStart = candidate;
+        bestTankId = tid;
+      }
+    }
+
+    const cycleDays = target.product.fermentDays + target.product.crashDays;
+    if (bestStart + cycleDays > horizonDays) {
+      // Cannot fit this product's batch inside 12-week horizon — try shorter products
+      let fitFound = false;
+      for (const alt of demandTargets) {
+        if (alt.remainingBbl < 60) continue;
+        const altCycle = alt.product.fermentDays + alt.product.crashDays;
+        if (bestStart + altCycle <= horizonDays) {
+          const volume = Math.min(120, alt.remainingBbl);
+          schedule.push({
+            id: `PLAN-${String(seq++).padStart(3, '0')}`,
+            tankId: bestTankId,
+            productId: alt.product.id,
+            productName: alt.product.name,
+            startDay: bestStart,
+            endDay: bestStart + altCycle,
+            cipEndDay: bestStart + altCycle + 1,
+            volumeBbl: volume,
+          });
+          nextFreeDay.set(bestTankId, bestStart + altCycle + 1); // +1 day mandatory CIP gap
+          alt.remainingBbl -= volume;
+          fitFound = true;
+          madeProgress = true;
+          break;
+        }
+      }
+      if (!fitFound) break;
+      continue;
+    }
+
+    const volume = Math.min(120, target.remainingBbl);
+    schedule.push({
+      id: `PLAN-${String(seq++).padStart(3, '0')}`,
+      tankId: bestTankId,
+      productId: target.product.id,
+      productName: target.product.name,
+      startDay: bestStart,
+      endDay: bestStart + cycleDays,
+      cipEndDay: bestStart + cycleDays + 1,
+      volumeBbl: volume,
+    });
+    nextFreeDay.set(bestTankId, bestStart + cycleDays + 1); // Mandatory 1-day CIP cleaning gap
+    target.remainingBbl -= volume;
+    madeProgress = true;
+  }
+
+  // Build demand vs scheduled summary (keep original product order)
+  const demandByProduct = products.map((p) => {
+    const entry = demandTargets.find((d) => d.product.id === p.id)!;
+    const scheduledBbl = schedule
+      .filter((s) => s.productId === p.id)
+      .reduce((acc, s) => acc + s.volumeBbl, 0);
+    return {
+      productId: p.id,
+      productName: p.name,
+      demandBbl: entry.demandBbl,
+      scheduledBbl,
+      unmetBbl: Math.max(0, entry.demandBbl - scheduledBbl),
+    };
+  });
+
+  // Project materials day-by-day based on batch start days and lead times
+  const bomKeyByMat: Record<string, keyof Product['bom']> = {
+    'MAT-MALT': 'maltLbs',
+    'MAT-HOPS': 'hopsLbs',
+    'MAT-YEAST': 'yeastUnits',
+    'MAT-CANS': 'cans',
+    'MAT-LIDS': 'lids',
+  };
+
+  const productById = new Map(products.map((p) => [p.id, p]));
+  const materialProjections: MaterialProjection[] = materials.map((mat) => {
+    const effectiveLeadTimeDays =
+      scenario === 'late_hops' && mat.id === 'MAT-HOPS'
+        ? mat.leadTimeDays + 14
+        : mat.leadTimeDays;
+    const bomKey = bomKeyByMat[mat.id];
+
+    let running = mat.stockOnHand;
+    let totalRequired = 0;
+    let shortageDay: number | null = null;
+
+    // Order arriving after effectiveLeadTimeDays covers 60% of horizon replenishment unless delayed
+    const replenishmentDay = effectiveLeadTimeDays;
+    const replenishmentQty = Math.round(mat.reorderPoint * 1.4);
+
+    for (let day = 0; day < horizonDays; day++) {
+      if (day === replenishmentDay && scenario !== 'late_hops') {
+        running += replenishmentQty;
+      } else if (day === replenishmentDay && mat.id !== 'MAT-HOPS') {
+        running += replenishmentQty;
+      } else if (day === replenishmentDay && mat.id === 'MAT-HOPS' && scenario === 'late_hops') {
+        // Late hop delivery arrives 14 days later than baseline
+        running += replenishmentQty;
+      }
+
+      const dayBatches = schedule.filter((s) => s.startDay === day);
+      for (const b of dayBatches) {
+        const prod = productById.get(b.productId);
+        if (!prod || !bomKey) continue;
+        const req = Math.round(prod.bom[bomKey] * b.volumeBbl);
+        totalRequired += req;
+        running -= req;
+      }
+
+      if (running < 0 && shortageDay === null) {
+        shortageDay = day;
+      }
+    }
+
+    return {
+      materialId: mat.id,
+      name: mat.name,
+      unit: mat.unit,
+      startingStock: mat.stockOnHand,
+      effectiveLeadTimeDays,
+      totalRequired,
+      endingBalance: running,
+      shortageDay,
+      shortageQty: running < 0 ? Math.abs(running) : 0,
+    };
+  });
+
+  // Explicit invariant checks: zero double-booking & >= 1 day CIP gap
+  let hasDoubleBooking = false;
+  let hasCipViolation = false;
+  for (const tid of availableTankIds) {
+    const tankBatches = schedule
+      .filter((s) => s.tankId === tid)
+      .sort((a, b) => a.startDay - b.startDay);
+    for (let i = 1; i < tankBatches.length; i++) {
+      const prev = tankBatches[i - 1];
+      const curr = tankBatches[i];
+      if (curr.startDay < prev.endDay) hasDoubleBooking = true;
+      if (curr.startDay < prev.endDay + 1) hasCipViolation = true;
+    }
+  }
+
+  return {
+    horizonDays,
+    availableTanks: availableTankIds,
+    disabledTank,
+    demandByProduct,
+    totalDemandBbl: demandByProduct.reduce((s, d) => s + d.demandBbl, 0),
+    totalScheduledBbl: demandByProduct.reduce((s, d) => s + d.scheduledBbl, 0),
+    totalUnmetBbl: demandByProduct.reduce((s, d) => s + d.unmetBbl, 0),
+    schedule,
+    materials: materialProjections,
+    invariants: { hasDoubleBooking, hasCipViolation },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Module 6: Automated Journey with QA Gate
+// ---------------------------------------------------------------------------
+
+export interface SegmentCriteria {
+  region: string; // 'ALL' or region
+  segment: string; // 'ALL' or segment
+  minOrders: number;
+  maxDaysSinceOrder: number;
+}
+
+export interface JourneyQaCheck {
+  id: string;
+  label: string;
+  blocking: boolean;
+  passed: boolean;
+  detail: string;
+}
+
+export function filterSegmentAudience(customers: Customer[], criteria: SegmentCriteria) {
+  const matched = customers.filter((c) => {
+    if (criteria.region !== 'ALL' && c.region !== criteria.region) return false;
+    if (criteria.segment !== 'ALL' && c.segment !== criteria.segment) return false;
+    if (c.totalOrders < criteria.minOrders) return false;
+    if (c.daysSinceLastOrder > criteria.maxDaysSinceOrder) return false;
+    return true;
+  });
+
+  const suppressedExcluded = matched.filter((c) => c.suppressed);
+  const sendable = matched.filter((c) => !c.suppressed);
+  const missingFirstName = sendable.filter((c) => !c.contactFirstName.trim());
+
+  return { matched, sendable, suppressedExcluded, missingFirstName };
+}
+
+export interface QaGateInput {
+  sendableCount: number;
+  suppressedCount: number;
+  missingFirstNameCount: number;
+  firstNameFallback: string;
+  ctaUrl: string;
+  includeUnsubscribe: boolean;
+}
+
+export function evaluateJourneyQaGate(input: QaGateInput): {
+  checks: JourneyQaCheck[];
+  canSend: boolean;
+  smallSampleFlag: boolean;
+} {
+  const hasValidUrl = /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(input.ctaUrl.trim());
+  const isBrokenSampleLink = input.ctaUrl.includes('broken-link') || input.ctaUrl.includes('localhost');
+  const fallbackOk = input.missingFirstNameCount === 0 || input.firstNameFallback.trim().length > 0;
+
+  const checks: JourneyQaCheck[] = [
+    {
+      id: 'fallback',
+      label: 'Personalization fallback values',
+      blocking: true,
+      passed: fallbackOk,
+      detail: fallbackOk
+        ? input.missingFirstNameCount > 0
+          ? `${input.missingFirstNameCount} contacts missing first_name will receive "${input.firstNameFallback}".`
+          : 'All contacts in segment have first_name populated.'
+        : `${input.missingFirstNameCount} contacts are missing first_name and no fallback is set.`,
+    },
+    {
+      id: 'link',
+      label: 'CTA link validation',
+      blocking: true,
+      passed: hasValidUrl && !isBrokenSampleLink,
+      detail:
+        hasValidUrl && !isBrokenSampleLink
+          ? `URL passes syntax check (${input.ctaUrl}).`
+          : 'CTA URL is missing, broken, or not a valid https:// address.',
+    },
+    {
+      id: 'unsubscribe',
+      label: 'Unsubscribe link present',
+      blocking: true,
+      passed: input.includeUnsubscribe,
+      detail: input.includeUnsubscribe
+        ? 'Footer includes mandatory one-click unsubscribe link.'
+        : 'Unsubscribe link is disabled. Campaigns cannot send without it.',
+    },
+    {
+      id: 'suppression',
+      label: 'Suppressed contacts excluded',
+      blocking: true,
+      passed: true,
+      detail: `${input.suppressedCount} suppressed contacts are automatically removed before send.`,
+    },
+    {
+      id: 'sample_size',
+      label: 'Audience sample size',
+      blocking: false,
+      passed: input.sendableCount >= 100,
+      detail:
+        input.sendableCount >= 100
+          ? `${input.sendableCount} sendable contacts meets baseline A/B sample target.`
+          : `Small sample (${input.sendableCount} contacts < 100). Treat A/B differences as directional only.`,
+    },
+  ];
+
+  const canSend = input.sendableCount > 0 && checks.filter((c) => c.blocking).every((c) => c.passed);
+  const smallSampleFlag = input.sendableCount < 100;
+
+  return { checks, canSend, smallSampleFlag };
+}
+
+// ---------------------------------------------------------------------------
+// Module 7: Tank Cellar Controls Demo (Interlocks & Fault Fail-Safe)
+// ---------------------------------------------------------------------------
+
+export type TankSequenceState = 'Idle' | 'Fill' | 'Ferment' | 'Crash Cool' | 'Empty' | 'Clean';
+
+export type TankFault =
+  | 'none'
+  | 'stuck_valve'
+  | 'failed_sensor'
+  | 'reversed_signal'
+  | 'lost_comm';
+
+export interface CellarTank {
+  id: string;
+  productName: string;
+  state: TankSequenceState;
+  mode: 'Auto' | 'Manual';
+  fillPct: number;
+  tempF: number;
+  setpointF: number;
+  lowerValvePct: number;
+  upperValvePct: number;
+  cipValveOpen: boolean;
+  fillValveOpen: boolean;
+  drainValveOpen: boolean;
+  fault: TankFault;
+  alarms: Array<{ id: string; text: string; acknowledged: boolean }>;
+  lastBlockReason: string | null;
+}
+
+export function canTransitionState(
+  tank: CellarTank,
+  nextState: TankSequenceState,
+): { allowed: boolean; reason: string } {
+  if (tank.fault === 'lost_comm') {
+    return { allowed: false, reason: 'Blocked: Communication lost with PLC. Restore comms first.' };
+  }
+  if (tank.state === 'Clean' && nextState === 'Fill') {
+    return { allowed: false, reason: 'Interlock IL-01: Cannot open Fill during active Clean (CIP) cycle.' };
+  }
+  if (tank.state === 'Ferment' && nextState === 'Empty') {
+    return { allowed: false, reason: 'Interlock IL-02: Cannot Empty directly from Ferment; Crash Cool or verify first.' };
+  }
+  if (tank.state === 'Fill' && nextState === 'Clean') {
+    return { allowed: false, reason: 'Interlock IL-03: Tank contains product; Empty before entering Clean.' };
+  }
+  return { allowed: true, reason: `Transitioned to ${nextState}.` };
+}
+
+export function applyTankFault(tank: CellarTank, fault: TankFault): CellarTank {
+  if (fault === 'none') {
+    return {
+      ...tank,
+      fault: 'none',
+      lastBlockReason: null,
+    };
+  }
+
+  const alarmLabels: Record<Exclude<TankFault, 'none'>, string> = {
+    stuck_valve: `${tank.id}: Lower glycol valve stuck at current position.`,
+    failed_sensor: `${tank.id}: RTD temperature sensor failed — cooling valves forced CLOSED (fail-safe).`,
+    reversed_signal: `${tank.id}: Cooling valve command reversed between upper and lower jackets.`,
+    lost_comm: `${tank.id}: PLC communication timeout; remote commands inhibited.`,
+  };
+
+  const nextAlarm = {
+    id: `ALM-${tank.id}-${fault}`,
+    text: alarmLabels[fault],
+    acknowledged: false,
+  };
+
+  const existing = tank.alarms.some((a) => a.id === nextAlarm.id);
+  const alarms = existing
+    ? tank.alarms.map((a) => (a.id === nextAlarm.id ? { ...a, acknowledged: false } : a))
+    : [nextAlarm, ...tank.alarms];
+
+  // CRITICAL SAFETY RULE: Failed sensor ALWAYS forces cooling valves closed!
+  if (fault === 'failed_sensor') {
+    return {
+      ...tank,
+      fault,
+      lowerValvePct: 0,
+      upperValvePct: 0,
+      alarms,
+      lastBlockReason: 'Fail-safe active: RTD sensor signal out of range, cooling valves forced to 0%.',
+    };
+  }
+
+  return {
+    ...tank,
+    fault,
+    alarms,
+    lastBlockReason: null,
+  };
+}
+
+export function setManualValvePct(
+  tank: CellarTank,
+  which: 'lower' | 'upper',
+  targetPct: number,
+): CellarTank {
+  if (tank.fault === 'lost_comm') {
+    return { ...tank, lastBlockReason: 'Blocked: PLC communication lost.' };
+  }
+  if (tank.fault === 'failed_sensor' && targetPct > 0) {
+    return {
+      ...tank,
+      lowerValvePct: 0,
+      upperValvePct: 0,
+      lastBlockReason: 'Interlock IL-04: Cannot open cooling valve while RTD temperature sensor is failed.',
+    };
+  }
+  if (tank.fault === 'stuck_valve' && which === 'lower') {
+    return { ...tank, lastBlockReason: 'Fault active: Lower valve mechanically stuck; output ignored.' };
+  }
+
+  const clamped = Math.max(0, Math.min(100, Math.round(targetPct)));
+  if (which === 'lower') {
+    return { ...tank, lowerValvePct: clamped, lastBlockReason: null };
+  }
+  return { ...tank, upperValvePct: clamped, lastBlockReason: null };
+}
