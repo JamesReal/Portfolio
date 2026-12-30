@@ -197,20 +197,9 @@ const STREAMLIT_PREVIEW_ALTS: Record<string, string> = {
 };
 
 export const UNIFIED_PORTFOLIO_TOOLS: PortfolioToolEntry[] = [
-  ...PORTFOLIO_MODULES.filter((m) => m.live).map((m) => ({
-    id: m.id,
-    number: m.number,
-    title: m.title,
-    area: m.area,
-    audience: m.audience,
-    problemLine: m.problemLine,
-    kind: 'interactive' as const,
-    moduleId: m.id,
-    previewAlt: m.previewAlt,
-  })),
   ...EXISTING_STREAMLIT_APPS.map((app, idx) => ({
     id: `streamlit-${idx + 1}`,
-    number: String(PORTFOLIO_MODULES.length + idx + 1).padStart(2, '0'),
+    number: String(idx + 1).padStart(2, '0'),
     title: app.title,
     area: app.area,
     audience: 'Streamlit app',
@@ -218,5 +207,16 @@ export const UNIFIED_PORTFOLIO_TOOLS: PortfolioToolEntry[] = [
     kind: 'streamlit' as const,
     externalUrl: app.url,
     previewAlt: STREAMLIT_PREVIEW_ALTS[app.title] ?? app.description,
+  })),
+  ...PORTFOLIO_MODULES.filter((m) => m.live).map((m, idx) => ({
+    id: m.id,
+    number: String(EXISTING_STREAMLIT_APPS.length + idx + 1).padStart(2, '0'),
+    title: m.title,
+    area: m.area,
+    audience: m.audience,
+    problemLine: m.problemLine,
+    kind: 'interactive' as const,
+    moduleId: m.id,
+    previewAlt: m.previewAlt,
   })),
 ];

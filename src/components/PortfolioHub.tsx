@@ -3,12 +3,10 @@ import { ArrowUpRight } from 'lucide-react';
 import {
   PORTFOLIO_AREAS,
   PORTFOLIO_MODULES,
-  PORTFOLIO_SITE_URL,
   UNIFIED_PORTFOLIO_TOOLS,
   type ModuleId,
   type PortfolioArea,
 } from '../data/modules.ts';
-import { COMPANY_NAME, DATASET_SEED } from '../data/seed.ts';
 import { ModulePreviewSvg } from './ModulePreviewSvg.tsx';
 
 interface PortfolioHubProps {
@@ -34,17 +32,7 @@ export function PortfolioHub({ onLaunchModule }: PortfolioHubProps) {
           </a>
           <nav aria-label="Primary" className="hidden md:flex items-center gap-6 text-sm text-[#9eb1bf]">
             <a href="#modules" className="hover:text-[#e8eef2] transition-colors whitespace-nowrap shrink-0">Tools &amp; demos</a>
-            <a href="#dataset" className="hover:text-[#e8eef2] transition-colors whitespace-nowrap shrink-0">Shared dataset</a>
           </nav>
-          <a
-            href={PORTFOLIO_SITE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#ffc65c] text-[#0e171f] hover:bg-[#ffd480] transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>Portfolio site</span>
-            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
         </div>
       </header>
 
@@ -139,22 +127,6 @@ export function PortfolioHub({ onLaunchModule }: PortfolioHubProps) {
               Coming next: {comingNext.map((m) => m.title).join(' · ')}
             </div>
           )}
-        </section>
-
-        {/* Shared Synthetic Dataset Summary */}
-        <section id="dataset" className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-6 space-y-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-display text-lg font-semibold text-[#e8eef2]">Shared synthetic dataset ({COMPANY_NAME})</h2>
-            <span className="text-xs font-mono text-[#9eb1bf] tabular-nums">Fixed PRNG seed: {DATASET_SEED}</span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
-            <div><div className="text-[#9eb1bf]">Tanks</div><div className="font-mono text-[#e8eef2] mt-0.5 tabular-nums">FV-01..06, BT-01..02</div></div>
-            <div><div className="text-[#9eb1bf]">Products</div><div className="font-mono text-[#e8eef2] mt-0.5 tabular-nums">4 core SKUs</div></div>
-            <div><div className="text-[#9eb1bf]">Batches</div><div className="font-mono text-[#e8eef2] mt-0.5 tabular-nums">90 days history</div></div>
-            <div><div className="text-[#9eb1bf]">Events</div><div className="font-mono text-[#e8eef2] mt-0.5 tabular-nums">Downtime, Alarm, CIP</div></div>
-            <div><div className="text-[#9eb1bf]">Materials</div><div className="font-mono text-[#e8eef2] mt-0.5 tabular-nums">5 BOM inputs</div></div>
-            <div><div className="text-[#9eb1bf]">Customers</div><div className="font-mono text-[#e8eef2] mt-0.5 tabular-nums">200 accounts</div></div>
-          </div>
         </section>
       </main>
 
