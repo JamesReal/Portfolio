@@ -617,9 +617,29 @@ export function GoLiveModule({ onBackToPortfolio }: GoLiveModuleProps) {
                 />
                 <StatusLabel
                   tone={readiness.launchReady ? 'ok' : 'warn'}
-                  label={readiness.launchReady ? 'Launch approved' : `Launch pending (${readiness.remainingTasks} ${readiness.remainingTasks === 1 ? 'task' : 'tasks'} left)`}
+                  label={
+                    readiness.launchReady
+                      ? 'Launch approved'
+                      : readiness.remainingTasks > 0
+                        ? `Launch pending (${readiness.remainingTasks} ${readiness.remainingTasks === 1 ? 'task' : 'tasks'} left)`
+                        : 'Checklist complete · data review pending'
+                  }
                 />
               </div>
+              {!readiness.launchReady && readiness.remainingTasks === 0 && (readiness.unresolvedProposedCount > 0 || blockingIssues.length > 0) && (
+                <p className="text-xs text-[#ffc65c] leading-relaxed">
+                  {blockingIssues.length > 0
+                    ? `Checklist complete. Resolve ${blockingIssues.length} blocking ${blockingIssues.length === 1 ? 'error' : 'errors'} before launch. `
+                    : `Checklist complete. Review ${readiness.unresolvedProposedCount} proposed ${readiness.unresolvedProposedCount === 1 ? 'row' : 'rows'} before launch. `}
+                  <button
+                    type="button"
+                    onClick={() => setStep('validation')}
+                    className="underline font-medium hover:text-[#ffd480] cursor-pointer"
+                  >
+                    Go to Validation
+                  </button>
+                </p>
+              )}
               <p className="text-xs text-[#9eb1bf]">
                 {customerName} · {baseRows.length} original input → {normalizedRows.length} current rows · Target {goLiveDate}
               </p>

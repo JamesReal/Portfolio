@@ -15,13 +15,13 @@ export function ModulePreviewSvg({ id, alt }: ModulePreviewSvgProps) {
 
         {id === 'case-file' && (
           <g>
-            {/* 50% filled tank comparing commanded lower vs observed upper without spoiling cause */}
+            {/* 50% filled tank posing the mystery without disclosing which valve actually moved (R3-02) */}
             <rect x="34" y="22" width="54" height="102" rx="14" fill="#17232e" stroke="#4a6172" strokeWidth="1.5" />
             <rect x="38" y="76" width="46" height="44" rx="9" fill="#7fd6c2" fillOpacity="0.22" />
-            <line x1="16" y1="44" x2="34" y2="44" stroke="#f08080" strokeWidth="2.5" />
-            <line x1="16" y1="98" x2="34" y2="98" stroke="#7fd6c2" strokeWidth="2.5" strokeDasharray="3 2" />
-            <text x="102" y="42" fill="#f08080" fontSize="9" fontFamily="JetBrains Mono, monospace">OBSERVED: UPPER</text>
-            <text x="102" y="56" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">above 50% / 60 bbl fill</text>
+            <line x1="16" y1="44" x2="34" y2="44" stroke="#ffc65c" strokeWidth="2.5" strokeDasharray="3 2" />
+            <line x1="16" y1="98" x2="34" y2="98" stroke="#7fd6c2" strokeWidth="2.5" />
+            <text x="102" y="42" fill="#ffc65c" fontSize="9" fontFamily="JetBrains Mono, monospace">FIELD CHECK: ?</text>
+            <text x="102" y="56" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">stalled warm at 50%</text>
             <text x="102" y="96" fill="#7fd6c2" fontSize="9" fontFamily="JetBrains Mono, monospace">HMI + PLC: LOWER</text>
             <text x="102" y="110" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">commanded open</text>
             <text x="61" y="138" textAnchor="middle" fill="#9eb1bf" fontSize="8" fontFamily="JetBrains Mono, monospace">FV-03 · 120 bbl</text>

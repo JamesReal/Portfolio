@@ -7,6 +7,8 @@ import {
   applyTankFault,
   canTransitionState,
   setManualValvePct,
+  setTankMode,
+  setTankSetpoint,
   type CellarTank,
   type TankFault,
   type TankSequenceState,
@@ -282,9 +284,16 @@ END_PROGRAM`;
                   key={m}
                   type="button"
                   aria-pressed={active.mode === m}
-                  onClick={() => updateActiveTank((t) => ({ ...t, mode: m, lastBlockReason: null }))}
-                  className={`px-3 py-1 text-xs font-medium rounded cursor-pointer transition-colors ${
-                    active.mode === m ? 'bg-[#7fd6c2] text-[#0e171f]' : 'text-[#9eb1bf] hover:text-[#e8eef2]'
+                  aria-disabled={active.fault === 'lost_comm'}
+                  onClick={() => updateActiveTank((t) => setTankMode(t, m))}
+                  className={`px-3 py-1 text-xs font-medium rounded transition-colors ${
+                    active.fault === 'lost_comm'
+                      ? active.mode === m
+                        ? 'bg-[#7fd6c2]/60 text-[#0e171f] cursor-not-allowed'
+                        : 'text-[#9eb1bf]/50 cursor-not-allowed'
+                      : active.mode === m
+                        ? 'bg-[#7fd6c2] text-[#0e171f] cursor-pointer'
+                        : 'text-[#9eb1bf] hover:text-[#e8eef2] cursor-pointer'
                   }`}
                 >
                   {m}
@@ -292,6 +301,15 @@ END_PROGRAM`;
               ))}
             </div>
           </div>
+
+          {active.fault === 'lost_comm' && (
+            <div className="bg-[#0e171f] border border-[#ffc65c]/60 rounded-md p-3 flex items-start gap-2 text-xs text-[#ffc65c]">
+              <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Communications lost — mode, setpoint, state, and valve commands are inhibited. Alarm acknowledgement and Clear condition remain available.
+              </span>
+            </div>
+          )}
 
           {active.lastBlockReason && (
             <div className="bg-[#0e171f] border border-[#f08080]/70 rounded-md p-3 flex items-start gap-2 text-xs text-[#f08080]">
@@ -343,9 +361,10 @@ END_PROGRAM`;
               min={32}
               max={68}
               step={0.5}
+              disabled={active.fault === 'lost_comm'}
               value={Math.min(68, Math.max(32, active.setpointF))}
-              onChange={(e) => updateActiveTank((t) => ({ ...t, setpointF: Number(e.target.value) }))}
-              className="w-full accent-[#7fd6c2]"
+              onChange={(e) => updateActiveTank((t) => setTankSetpoint(t, Number(e.target.value)))}
+              className="w-full accent-[#7fd6c2] disabled:opacity-40"
             />
           </label>
 
@@ -359,7 +378,7 @@ END_PROGRAM`;
                 type="range"
                 min={0}
                 max={100}
-                disabled={active.mode !== 'Manual'}
+                disabled={active.mode !== 'Manual' || active.fault === 'lost_comm'}
                 value={active.lowerValvePct}
                 onChange={(e) => updateActiveTank((t) => setManualValvePct(t, 'lower', Number(e.target.value)))}
                 className="w-full accent-[#ffc65c] disabled:opacity-40"
@@ -374,7 +393,7 @@ END_PROGRAM`;
                 type="range"
                 min={0}
                 max={100}
-                disabled={active.mode !== 'Manual'}
+                disabled={active.mode !== 'Manual' || active.fault === 'lost_comm'}
                 value={active.upperValvePct}
                 onChange={(e) => updateActiveTank((t) => setManualValvePct(t, 'upper', Number(e.target.value)))}
                 className="w-full accent-[#ffc65c] disabled:opacity-40"

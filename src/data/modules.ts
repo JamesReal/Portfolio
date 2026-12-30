@@ -72,7 +72,7 @@ export const PORTFOLIO_MODULES: PortfolioModuleEntry[] = [
     approachLine: 'Trace the command from screen to pneumatic lines, compare 50% vs 95% fill trends, and rule hypotheses in or out.',
     resultLine: 'Distinguishes a software command from physical valve movement.',
     live: true,
-    previewAlt: '50 percent filled tank diagram comparing HMI and PLC lower valve command against observed upper jacket movement.',
+    previewAlt: '50 percent filled tank diagram showing HMI and PLC lower valve command with cooling stalled warm pending field check.',
   },
   {
     id: 'go-live',
@@ -163,11 +163,11 @@ export const EXISTING_STREAMLIT_APPS: LegacyStreamlitLink[] = [
     id: 'streamlit-2',
     title: 'Daily tank scheduling',
     area: 'Planning & analytics',
-    question: 'How do tank availability and order priority shape a three-week schedule?',
+    question: 'How do tank availability and scheduling rules shape a three-week plan?',
     description:
-      'I built a daily tank planner in Excel using exports from NetSuite. This web demo shows how tank availability and order priority affect a three-week schedule.',
+      'I built a daily tank planner in Excel using exports from NetSuite. This separate three-week web example shows how schedule choices affect tank conflicts.',
     url: 'https://manufacturingportfolio-sop6gpqxjuapqms5fntep4.streamlit.app/',
-    previewAlt: 'Three-week fermenter schedule chart showing batches prioritized across available tanks.',
+    previewAlt: 'Three-week fermenter schedule chart showing batches assigned across available tanks.',
   },
   {
     id: 'streamlit-3',

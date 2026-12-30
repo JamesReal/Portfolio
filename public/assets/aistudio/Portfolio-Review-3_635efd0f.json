@@ -1,0 +1,221 @@
+{
+  "site": "https://james-real.vercel.app/",
+  "date": "2026-12-29",
+  "revision": 3,
+  "instructions": "This self-contained handoff replaces earlier audits. Only the actions list is active. Preserve passing behaviors. Private background is for factual checks only. Do not publish the brief or editorial explanations. QA items are verification tasks, not established defects.",
+  "rules": [
+    "Keep About removed. Do not add a public résumé, employment timeline, city, private contact details, employer names or initials, customer identities, team size, vessel counts or annual output. Keep the public name James Real. Use “a brewery” or “my former brewery”. Avoid “my brewery”, which could imply ownership.",
+    "James is a mechanical engineer who managed large-scale, multi-shift production at a brewery. He progressed from brewing to shift leadership and cellar supervision. Describe management responsibility in plain language. Do not invent a Production Manager job title, plant-wide accountability or business ownership.",
+    "First person is appropriate for the documented work below. Describe web tools in the present tense as demonstrations. A similar workplace task does not establish that this app, algorithm, dataset or technology was used in production. Keep fictional company names, sample values, incident timings, losses and financial results clearly labeled as simulated.",
+    "Use only relevant details. The suggested copy is optional and belongs near the matching project. Do not paste this brief, internal cautions, test cases or all twelve background stories into the site. Avoid defensive disclaimers. If an experience claim is missing, omit it or make it explicitly hypothetical."
+  ],
+  "limits": "Live browser review. All twelve destinations loaded. Pass means the described path worked, not exhaustive coverage. No site edits, code review, database execution, solver proof, private uploads, file-content inspection or verified phone test.",
+  "results": [
+    {
+      "previous_id": "R2-01",
+      "project": "Go-live kit",
+      "status": "pass",
+      "observed": "Repeated full cleanup and staged cleanup both preserve eight source rows, seven outputs, one merge and five changes. Original blank ID and merge destination survive."
+    },
+    {
+      "previous_id": "R2-02",
+      "project": "Go-live kit",
+      "status": "pass",
+      "observed": "Four proposed rows block clean export and launch even after checklist completion. Review unlocks approval and revocation makes launch pending again. See the separate wording issue below."
+    },
+    {
+      "previous_id": "R2-03",
+      "project": "KPI audit",
+      "status": "pass",
+      "observed": "Last 30d, Ridge Lager, FV-03 shows one open batch, N/A finished yield and attainment, 6 of 30 occupied days. SQL displays cutoff filters."
+    },
+    {
+      "previous_id": "R2-04",
+      "project": "Integration debugger",
+      "status": "pass",
+      "observed": "ORD-5108 draft states uncertainty. Replay pauses until reconciliation. Lookup confirms WH-ORD-5108 and no duplicate order."
+    },
+    {
+      "previous_id": "R2-05",
+      "project": "Cooling investigation",
+      "status": "partial",
+      "observed": "Repair is labeled simulated, but a private editorial comment is now printed in the public KB and paraphrased in How it works."
+    },
+    {
+      "previous_id": "R2-06",
+      "project": "Cooling investigation",
+      "status": "partial",
+      "observed": "Thresholds and endpoints agree. The reveal control works, but the opening paragraph discloses the cause before investigation begins."
+    },
+    {
+      "previous_id": "R2-07",
+      "project": "Demand-to-production planner",
+      "status": "pass",
+      "observed": "Malt now distinguishes 5,440 lb needed by day 37 from 118,240 lb over the horizon. Hop delay explains day 19 versus 33 and the pre-existing day 12 shortage. Capacity gaps of 84, 840 and 528 bbl reproduced."
+    },
+    {
+      "previous_id": "R2-08",
+      "project": "Daily tank scheduling",
+      "status": "partial",
+      "observed": "The homepage now describes a three-week example accurately. The hosted analysis still declares a capacity constraint from a rule of thumb and has a grammar error."
+    },
+    {
+      "previous_id": "R2-09",
+      "project": "Public site and navigation",
+      "status": "partial",
+      "observed": "About remains absent. No employer attribution in the campaign introduction, middle initial, private contact details or former brewery name found in reviewed portfolio copy. Remove the editorial note in the cooling case. Public profiles and downloads were not audited."
+    },
+    {
+      "previous_id": "R2-10",
+      "project": "Public site and navigation",
+      "status": "open",
+      "observed": "The prior generic headline and “Here are some things I can do with your company” remain. This is a copy recommendation."
+    },
+    {
+      "previous_id": "R2-11",
+      "project": "Public site and navigation",
+      "status": "pass",
+      "observed": "Three featured cases plus nine additional projects. All 12 and domain filters worked. Desktop artwork no longer overlaps."
+    },
+    {
+      "previous_id": "R2-12",
+      "project": "Cleaning optimizer",
+      "status": "pass",
+      "observed": "Default optimization reproduced 18 cleaning hours versus 24 and 40 waiting hours versus 69. Homepage attributes the numbers to the example."
+    },
+    {
+      "previous_id": "R2-13",
+      "project": "Shift analytics",
+      "status": "pass",
+      "observed": "Updated card directs visitors from shift output to orders, downtime and product mix. The linked reporting sections opened."
+    },
+    {
+      "previous_id": "R2-14",
+      "project": "Improvement workspace",
+      "status": "partial",
+      "observed": "The real commissioning example and fictional workspace are distinct. The hosted sidebar still includes Light Theme."
+    },
+    {
+      "previous_id": "R2-15",
+      "project": "Recipe calculator",
+      "status": "pass",
+      "observed": "The revised card matches the calculator. Both target bitterness and linear scaling options are present. Switching to linear worked."
+    },
+    {
+      "previous_id": "R2-16",
+      "project": "Campaign QA",
+      "status": "pass",
+      "observed": "Removed employer name. Invalid URL blocked. Simulated campaign gave 186 sends, 14 exclusions and 7 versus 10 clicks with no winner declared."
+    },
+    {
+      "previous_id": "R2-17",
+      "project": "Cellar controls",
+      "status": "partial",
+      "observed": "Last-known feedback, alarm acknowledgement and FV-03 fill interlock work. Mode can still change during a communication fault."
+    },
+    {
+      "previous_id": "R2-18",
+      "project": "Public site and navigation",
+      "status": "partial",
+      "observed": "Named links, project titles, filter counts and browser Back worked. Phone-width verification remains incomplete."
+    }
+  ],
+  "actions": [
+    {
+      "id": "R3-01",
+      "priority": "P1",
+      "previous_id": "R2-05",
+      "target": "#/case-file",
+      "title": "Remove the internal editorial note",
+      "observed": "Open the cooling case → Resolution → Simulated Repair. The parenthetical starts “The career record confirms the diagnosis”. How it works also discusses avoiding attribution. These read like editing instructions accidentally published.",
+      "change": "Delete the parenthetical and the parallel explanation in How it works. Use “In the simulation, the lower valve now opens when the controller requests cooling.” Retain the verified diagnosis separately.",
+      "acceptance": "Check both views and print preview for editorial references and personnel claims. Do not ascribe the actual repair to anyone.",
+      "private_background": "Partially filled tanks failed to cool after a software change. The operator screen and controller both indicated the lower valve was commanded open. James traced the signal through SCADA logic, PLC registers and physical pneumatic lines. The air lines were reversed. An older software workaround had compensated for that reversal. An update removed the workaround, so the upper jacket cooled headspace above the product. Higher fills masked the fault.",
+      "claim_limits": "The software layers agreed. Do not invent a disagreement, stale screen tag or newly swapped PLC outputs. A command is not proof of valve movement. James diagnosed the fault. The record does not identify who changed software, rerouted tubing or deployed a fix. Keep all repair actions, exact volumes, thresholds and trend endpoints in the simulation. Apply this to the knowledge article and print view too."
+    },
+    {
+      "id": "R3-02",
+      "priority": "P1",
+      "previous_id": "R2-06",
+      "target": "#/case-file",
+      "title": "Let the visitor solve the fault",
+      "observed": "On reset the text above Symptom states that the workaround for reversed connections was removed. It stays visible above Reveal cause. The homepage graphic also discloses which actuator moved.",
+      "change": "Opening copy — “The screen and controller both called for cooling. The tank stayed warm. What would you check next?” Move the first-person diagnosis to Reveal cause and Resolution. Keep the command and actual observation in Evidence. Consider hiding the actual result in the homepage graphic.",
+      "acceptance": "On a fresh visit and after reset, the symptom and initial evidence do not name the cause. Reveal and walkthrough explain the reversed lines and removed compensation. Preserve the current simulated temperature endpoints.",
+      "private_background": "Partially filled tanks failed to cool after a software change. The operator screen and controller both indicated the lower valve was commanded open. James traced the signal through SCADA logic, PLC registers and physical pneumatic lines. The air lines were reversed. An older software workaround had compensated for that reversal. An update removed the workaround, so the upper jacket cooled headspace above the product. Higher fills masked the fault.",
+      "claim_limits": "The software layers agreed. Do not invent a disagreement, stale screen tag or newly swapped PLC outputs. A command is not proof of valve movement. James diagnosed the fault. The record does not identify who changed software, rerouted tubing or deployed a fix. Keep all repair actions, exact volumes, thresholds and trend endpoints in the simulation. Apply this to the knowledge article and print view too."
+    },
+    {
+      "id": "R3-03",
+      "priority": "P1",
+      "previous_id": "R2-17",
+      "target": "#/cellar-controls",
+      "title": "Block mode changes during a communications fault",
+      "observed": "Reset → FV-02 in Auto → Lost comm → Manual → Clear condition. The displayed logic changes to Manual during the outage and remains there afterward. Idle and valve adjustments are blocked. This contradicts the alarm stating commands are inhibited.",
+      "change": "Apply the same communication guard to mode selection and all remote control changes. Keep alarm acknowledgement and simulation recovery available. Show why controls are unavailable. If local preview is intentional keep it separate from controller state.",
+      "acceptance": "Start in both modes. During the outage attempt the opposite mode, state, setpoint and valve changes. After reconnect the last confirmed mode and commands must remain intact until a fresh action. Test the browser simulation only.",
+      "private_background": "James operated industrial SCADA systems, including Ignition and ProLeiT. He controlled pumps, variable-speed drives and valves, ran automated filling and cleaning, changed ProLeiT recipes and sequence steps, and inspected PLC ladder logic, inputs, outputs and registers while troubleshooting.",
+      "claim_limits": "Differentiate operating equipment, adjusting process recipes and diagnosing controller signals from authoring PLC programs. The browser model is illustrative. Do not call it a live Ignition deployment, production safety system or commissioned interlock design. Fault responses belong to this simulation."
+    },
+    {
+      "id": "R3-04",
+      "priority": "P2",
+      "previous_id": "R2-02",
+      "target": "#/go-live",
+      "title": "Explain which approval is missing",
+      "observed": "Apply all fixes, skip review and complete both remaining launch tasks. Clean CSV correctly stays locked but the page says “Launch pending (0 tasks left)”.",
+      "change": "Use “Checklist complete. Review 4 proposed rows before launch.” Link back to Validation and calculate the number from current data.",
+      "acceptance": "Verify before and after approval, on revocation and after reimport. Preserve the clean export lock.",
+      "private_background": "James supported system testing, defect follow-up, acceptance checks, launch preparation and training. He also reconciled weekly physical inventory counts with paper and NetSuite records. In earlier software work he handled flat-file imports.",
+      "claim_limits": "The customer migration, ERP choices, sample records and approval checklist are fictional. Do not claim he led ERP deployments, approved a real customer cutover, migrated these accounts or implemented every vendor listed. A proposed placeholder is not verified customer data."
+    },
+    {
+      "id": "R3-05",
+      "priority": "P2",
+      "previous_id": "R2-10",
+      "target": "/ hero",
+      "title": "Make the opening specific",
+      "observed": "The existing invitation to see what James can do “with your company” adds no information. The heading and page title are generic.",
+      "change": "Suggested heading — “Troubleshooting and planning on the production floor”. Deck — “I’m a mechanical engineer who managed large-scale production at a brewery. Trace a cooling fault, schedule a batch or compare cleaning plans.” Keep the header name. Update the page title to match.",
+      "acceptance": "No About section, résumé metrics or new personal details. Make the invitation visible before the first three projects.",
+      "private_background": "James combines mechanical engineering, production management, hands-on troubleshooting and earlier enterprise software implementation. He managed people across shifts and worked with packaging, quality, warehouse and engineering colleagues. Management is the scope of his work, not a replacement job title.",
+      "claim_limits": "Keep personal history out of navigation, cards, metadata and downloadable examples. No new biography. A single professional sentence is enough. Do not infer a full plant manager role, software engineering title or controls engineering credential. Navigation fixes require no new personal details."
+    },
+    {
+      "id": "R3-06",
+      "priority": "P2",
+      "previous_id": "R2-08",
+      "target": "Streamlit · production planning",
+      "title": "Separate the scheduling rule from a proven bottleneck",
+      "observed": "Streamlit → Insights & Recommendations says “Total capacity is the constraint”. The earlier visible rule classified the bottleneck using eligible tank counts. Overview still says “1 of them finish late”. The card repeats the question in the description.",
+      "change": "Use “Check overall capacity first” unless a comparison establishes causality. Show what changes when tank availability changes. Fix singular and plural grammar. Shorten the card body to “I built a daily planner in Excel using NetSuite exports. Try changing which orders get priority.”",
+      "acceptance": "Keep the web schedule distinct from the original Excel/VBA tool. Verify one versus multiple late batches and confirm priority controls before using the invitation. Edit the hosted app separately if outside the portfolio repository.",
+      "private_background": "James created NetSuite saved searches, manually exported CSV files and built a personal Excel/VBA planning tool. Hard rules excluded unsuitable tanks. Weighted preferences ranked feasible options and a person made the final decision. Actual considerations included capacity, cooling jacket geometry, carbonation stone position, previous product, cleaning, yeast recovery and transfer distance. His own daily scheduling time fell from at least two hours to about five minutes.",
+      "claim_limits": "Keep the time saving as private context for this brief. It was his own planning time, not plant throughput or labor savings across the team. No live ERP integration or autonomous scheduling. The hosted three-week schedule is a separate demonstration. Do not promise a visible ranking or manual override until implemented and tested."
+    },
+    {
+      "id": "R3-07",
+      "priority": "P2",
+      "previous_id": "R2-14",
+      "target": "Streamlit · improvement workspace",
+      "title": "Remove the theme label in the hosted app",
+      "observed": "The improvement workspace sidebar says “Enterprise Operational Excellence & CI Delivery Hub (Light Theme)”.",
+      "change": "Use “Continuous improvement workspace”. Preserve the fictional company label and the new commissioning note on the portfolio.",
+      "acceptance": "Verify the hosted destination itself. If its source is unavailable mark this external follow-up, not fixed.",
+      "private_background": "During centrifuge commissioning James established operating parameters, investigated startup faults, checked performance and trained operators through supervised runs and sign-off. He also tracked volumes before and after adjustments to assess product loss.",
+      "claim_limits": "The factory, improvement program, project board and financial returns are examples. No claim of capital budget ownership, Agile leadership, formal Six Sigma certification or verified savings from this fictional project. Keep the real commissioning example separate."
+    },
+    {
+      "id": "R3-08",
+      "priority": "QA",
+      "previous_id": "R2-18",
+      "target": "/ navigation and cross-device QA",
+      "title": "Finish mobile and export checks",
+      "observed": "A requested 390 px viewport reported 709 CSS px on the homepage. Desktop results cannot establish phone behavior.",
+      "change": "Use a browser that reports the requested width. Check 320, 390 and 768 CSS px, keyboard navigation, cropped chart labels, table scrolling, the printed case article and sample exports. Review public Streamlit profile and source links separately.",
+      "acceptance": "Record actual widths, files checked and any limitations. Use synthetic data only.",
+      "private_background": "James combines mechanical engineering, production management, hands-on troubleshooting and earlier enterprise software implementation. He managed people across shifts and worked with packaging, quality, warehouse and engineering colleagues. Management is the scope of his work, not a replacement job title.",
+      "claim_limits": "Keep personal history out of navigation, cards, metadata and downloadable examples. No new biography. A single professional sentence is enough. Do not infer a full plant manager role, software engineering title or controls engineering credential. Navigation fixes require no new personal details."
+    }
+  ]
+}

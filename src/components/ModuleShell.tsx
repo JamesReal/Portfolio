@@ -72,7 +72,7 @@ export function ModuleShell({
       {/* Secondary workspace tab strip */}
       <div className="no-print border-b border-[#4a6172]/40 bg-[#17232e]/50">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 py-2">
-          <div role="tablist" aria-label="Case sections" className="flex items-center gap-1">
+          <div role="tablist" aria-label="Case sections" className="flex flex-wrap items-center gap-1">
             <button
               role="tab"
               aria-selected={activeTab === 'demo'}

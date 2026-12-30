@@ -16,6 +16,8 @@ import {
   isReadyForGoLive,
   parseCsvText,
   setManualValvePct,
+  setTankMode,
+  setTankSetpoint,
   simulateCaseFileTrend,
   suggestFieldMapping,
   validateNormalizedRows,
@@ -352,4 +354,23 @@ test('Cellar Controls: interlocks block Fill during Clean and alarms distinguish
   const cleared = applyTankFault(faulted, 'none');
   assert.equal(cleared.alarms.length, 1);
   assert.equal(cleared.alarms[0].conditionActive, false);
+
+  // R3-03: Communication loss blocks mode, setpoint, state, and valve changes from BOTH Auto and Manual
+  for (const startMode of ['Auto', 'Manual'] as const) {
+    const base: CellarTank = { ...tank, state: 'Crash Cool', mode: startMode, setpointF: 34, lowerValvePct: 50, upperValvePct: 30 };
+    const offline = applyTankFault(base, 'lost_comm');
+    const oppositeMode = startMode === 'Auto' ? 'Manual' : 'Auto';
+    const modeBlocked = setTankMode(offline, oppositeMode);
+    assert.equal(modeBlocked.mode, startMode, 'mode must stay unchanged during lost_comm');
+    assert.ok(modeBlocked.lastBlockReason?.includes('Communication lost'));
+    const spBlocked = setTankSetpoint(modeBlocked, 42);
+    assert.equal(spBlocked.setpointF, 34, 'setpoint must stay unchanged during lost_comm');
+    const valveBlocked = setManualValvePct(spBlocked, 'lower', 90);
+    assert.equal(valveBlocked.lowerValvePct, 50, 'valve must stay unchanged during lost_comm');
+    assert.equal(canTransitionState(valveBlocked, 'Idle').allowed, false, 'state transition must stay blocked during lost_comm');
+    const restored = applyTankFault(valveBlocked, 'none');
+    assert.equal(restored.mode, startMode, 'last confirmed mode remains intact after reconnect');
+    assert.equal(restored.setpointF, 34, 'last confirmed setpoint remains intact after reconnect');
+    assert.equal(restored.lowerValvePct, 50, 'last confirmed valve command remains intact after reconnect');
+  }
 });

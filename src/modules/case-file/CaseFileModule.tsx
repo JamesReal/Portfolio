@@ -120,14 +120,14 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      experienceNote="I traced the cooling command from the screen through the PLC to the pneumatic lines. A software update had removed the workaround for reversed connections. In this simulation, the repair restores the intended valve response."
+      experienceNote="The screen and controller both called for cooling. The tank stayed warm. What would you check next?"
       simulatedBadge="Simulated temperature trend"
       howItWorks={{
         logic: [
           'HMI display and PLC output tags both agree on the commanded lower-jacket percentage (commanded open, not proof of physical valve movement).',
           'In this simulation, unfixed pneumatic lines route the lower command to the upper jacket actuator.',
           'At ≤55% fill (66 bbl model threshold; partial batch tested at 50% = 60 bbl), the upper jacket sits above the liquid line. At 95% fill (114 bbl representative full batch with headspace), the upper jacket is submerged and masks the fault.',
-          'Recorded diagnosis is kept separate from the simulated repair: this model restores intended valve response without attributing who performed field repairs or software changes.',
+          'In the simulation, applying the repair restores the intended valve response so the lower command opens the lower jacket.',
         ],
         assumptions: [
           '120 bbl vessel: 50% fill = 60 bbl, 55% model threshold = 66 bbl, and 95% representative full batch = 114 bbl.',
@@ -309,7 +309,7 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
                     FV-03 Temperature Trend (Simulated)
                   </h2>
                   <p className="text-xs text-[#9eb1bf]">
-                    Toggle between 50% (60 bbl) and 95% (114 bbl) fill to see how full tanks masked the physical fault.
+                    Toggle between 50% (60 bbl) and 95% (114 bbl) fill to compare the cooling curves.
                   </p>
                 </div>
                 <div className="text-right font-mono tabular-nums">
@@ -596,9 +596,7 @@ export function CaseFileModule({ onBackToPortfolio }: CaseFileModuleProps) {
                   <div className="space-y-2">
                     <h4 className="font-display text-sm font-semibold text-[#7fd6c2]">Simulated Repair</h4>
                     <p>
-                      In this simulation, the repair restores the intended valve response so the lower command actuates
-                      the lower jacket. (The career record confirms the diagnosis without attributing who performed field
-                      tubing changes or software updates.)
+                      In the simulation, the lower valve now opens when the controller requests cooling.
                     </p>
                   </div>
                   <div className="space-y-2">

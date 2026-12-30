@@ -1502,3 +1502,30 @@ export function setManualValvePct(
   }
   return { ...tank, upperValvePct: clamped, lastBlockReason: null };
 }
+
+export function setTankMode(
+  tank: CellarTank,
+  mode: 'Auto' | 'Manual',
+): CellarTank {
+  if (tank.fault === 'lost_comm') {
+    return {
+      ...tank,
+      lastBlockReason: 'Blocked: Communication lost with PLC. Mode changes are inhibited until comms return.',
+    };
+  }
+  return { ...tank, mode, lastBlockReason: null };
+}
+
+export function setTankSetpoint(
+  tank: CellarTank,
+  setpointF: number,
+): CellarTank {
+  if (tank.fault === 'lost_comm') {
+    return {
+      ...tank,
+      lastBlockReason: 'Blocked: Communication lost with PLC. Setpoint changes are inhibited until comms return.',
+    };
+  }
+  const clamped = Math.max(32, Math.min(68, Math.round(setpointF * 2) / 2));
+  return { ...tank, setpointF: clamped, lastBlockReason: null };
+}
