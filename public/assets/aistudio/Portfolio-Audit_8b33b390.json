@@ -1,0 +1,249 @@
+{
+  "site": "https://james-real.vercel.app/",
+  "reviewed": "2026-12-29",
+  "instructions": "Refer to the employer only as “my former brewery” or “a former brewery”. Omit its name and initials across public copy, visuals, metadata, downloads and linked résumé versions. Describe managing large-scale production in plain language. Leave staffing counts, equipment totals and annual volume off the website. Use Cellar Supervisor only as the formal title in employment history. Do not imply responsibility for the entire facility. Work in priority order. P0 before sharing, P1 credibility and clarity, P2 polish and extensions. Preserve routes and simulation labels. Treat copy as proposed. Verify facts before publication. Never upload private records. Evidence codes reference the local evidence register and are not public copy.",
+  "coverage": "Tested all filters, opened all five Streamlit destinations and seven embedded projects. Reviewed overviews, logic and interactive screens. Exercised CIP optimization, main Streamlit navigation and recipe tabs, cooling fill and reset, CSV fixes, 401 retries, KPI windows and SQL, four planning scenarios, simulated campaign, four cellar faults and a fill interlock.",
+  "limits": "Sampled interactions, not every input permutation. No personal uploads, print or file-content verification, code review, real email, independent database execution or full accessibility audit. Narrow viewport reported 709 CSS px despite a 375 px request. No verified phone result. No site edits.",
+  "issues": [
+    {
+      "id": "JR-01",
+      "priority": "P0",
+      "target": "07 #/go-live",
+      "title": "Readiness contradicts the checklist",
+      "observation": "Open Validation with the sample, apply all fixes and deduplicate, then open Readiness Kit. The app says Ready for go-live with operations sign-off and hypercare owner unchecked. A customer implementation lead will spot this immediately.",
+      "change": "Compute data readiness and launch approval separately. Show “Data validated · 2 launch tasks remaining”. Initialize any completed sample tasks explicitly as simulated. Recompute after edits.",
+      "acceptance": "With zero blockers and either required task unchecked, launch stays pending. Check both to become ready, uncheck one to revoke. Warnings remain visible.",
+      "basis": "M59"
+    },
+    {
+      "id": "JR-02",
+      "priority": "P0",
+      "target": "07 #/go-live",
+      "title": "Export promises clean data too early",
+      "observation": "Go straight to Readiness Kit. With five blockers the cleaned CSV button is enabled. File contents were not verified.",
+      "change": "Disable clean export while blockers exist. Offer an issues CSV instead. Reconcile the sample’s eight input rows to seven output rows with a reason for every merge, original IDs and proposed changes. Require review for inferred business values.",
+      "acceptance": "Test 5 blockers / 8 warnings, then 0 / 8, then 0 / 0. No unresolved row is silently discarded or represented as clean. Checklist export remains available.",
+      "basis": "M59"
+    },
+    {
+      "id": "JR-03",
+      "priority": "P0",
+      "target": "08 #/integration",
+      "title": "Customer draft claims work that never happened",
+      "observation": "Retry ORD-5101 with no fix. The 401 persists but the draft says “We rotated the integration token”. The same message remains after successful refresh with a warehouse reference.",
+      "change": "Generate text from the last verified event. Failed reply — “Order ORD-5101 hasn’t synced. The warehouse rejected the authorization token. We’re checking access before retrying.” On success cite the warehouse reference. Distinguish refreshing credentials from rotating them.",
+      "acceptance": "Exercise every failure with no fix, wrong fix and correct fix. Only confirmed delivery gets a success message. Copy matches preview.",
+      "basis": "I04 I07 O04"
+    },
+    {
+      "id": "JR-04",
+      "priority": "P0",
+      "target": "09 #/ops-kpi",
+      "title": "Displayed SQL can double-count batches",
+      "observation": "Open the summary SQL. The one-to-many downtime join happens before batch sums and counts. This is a query defect risk, not proof the browser totals are wrong.",
+      "change": "Aggregate downtime to one row per batch first, then left join filtered batches. Compute attainment once per batch. Show the query dialect and say whether SQL executes or illustrates browser logic.",
+      "acceptance": "Fixture with two 100 bbl batches yielding 90 and 100, first on time with two events of 1 h and 2 h, second late with none. Expect 95% yield, 50% attainment, 3 h downtime. Compare query and UI.",
+      "basis": "O01 M06"
+    },
+    {
+      "id": "JR-05",
+      "priority": "P1",
+      "target": "09 #/ops-kpi",
+      "title": "Weekly SQL sorts labels as text",
+      "observation": "The chart shows W1 through W13 in sequence. ORDER BY week_label can put W10 ahead of W2. The Pareto query returns hours without the plotted cumulative percentage.",
+      "change": "Group and order by a numeric week index, format labels last. Include the cumulative window calculation or label the chart-side calculation. Explain the synthetic end date behind Last 30d.",
+      "acceptance": "Verify W9 precedes W10, last nonempty Pareto point reaches 100%, and product, tank and time filters match every SQL panel. Empty selections show no recommendation.",
+      "basis": "O01"
+    },
+    {
+      "id": "JR-06",
+      "priority": "P1",
+      "target": "06 #/case-file",
+      "title": "Restore the real diagnostic insight",
+      "observation": "The demo routes the command to the wrong PLC output and uses legacy HMI shadow tags. Your incident involved reversed air lines and a software change that removed the earlier compensation. Showing agreement between software layers makes this a stronger investigation.",
+      "change": "Suggested opening — “The HMI and PLC both said the lower valve was open. The beer stayed warm. I followed the signal out of the cabinet to see which jacket was actually cooling.” Label the ticket, losses, dates and temperatures fictional. If retaining the alternate fault, call it a different simulated cause.",
+      "acceptance": "Ticket, trend, evidence, hypotheses, fix, knowledge article and thumbnail agree. Separate command, indicated state and observed physical response. Do not suggest you authored the PLC update or personally rewired equipment.",
+      "basis": "M12 M51 M56"
+    },
+    {
+      "id": "JR-07",
+      "priority": "P1",
+      "target": "06 #/case-file",
+      "title": "Let the visitor solve the case",
+      "observation": "Overview gives away the cause. Resolution permits a repair at 0/5 hypotheses. Ticket compares 60 and 120 bbl while the test compares 60 and 114.",
+      "change": "Lead with the symptom. Offer “Investigate” and “See the answer”. Ask which observation distinguishes a software indication from physical valve travel. Use one consistent high-fill test or explain why 95% is representative.",
+      "acceptance": "Test both fill levels before and after repair. Reveal explains why full tanks masked the fault. Reset restores 50%, active fault and 0/5. Label a skipped investigation as a walkthrough.",
+      "basis": "M12 M26"
+    },
+    {
+      "id": "JR-08",
+      "priority": "P1",
+      "target": "/ hero",
+      "title": "Identify the person behind the tools",
+      "observation": "The headline is readable but the subheading, section count and title repeat “working tools”. No visible biography or contact path explains why the work is credible.",
+      "change": "Headline — “I build tools for production teams.” Body — “I’m James Real, a mechanical engineer who managed large-scale production across multiple shifts at my former brewery. I built an Excel/VBA planner that cut my daily scheduling time from at least two hours to about five minutes. Before brewing, I implemented enterprise marketing software.” Add a compact Folsom, CA line and approved contact and résumé links.",
+      "acceptance": "Name, domain, one measured outcome and a way to reach James are obvious before browsing twelve cards. Use only a reviewed public résumé and verified links. Never expose the private desk.",
+      "basis": "M01 M05 I06 M03"
+    },
+    {
+      "id": "JR-09",
+      "priority": "P1",
+      "target": "/ project order",
+      "title": "Lead with your best evidence",
+      "observation": "Five external apps precede the first embedded investigation. The most memorable projects require scrolling past general dashboards.",
+      "change": "Feature three cases — Why a half-full tank wouldn’t cool, How I built a daily tank schedule, and Which tank needs a full clean? Offer the remaining work by domain. Keep every existing route.",
+      "acceptance": "First feature opens the investigation directly. The other two explain workplace decisions before opening Streamlit. A visitor can still get to all 12 projects and filter them.",
+      "basis": "M03 M12 M01 M04"
+    },
+    {
+      "id": "JR-10",
+      "priority": "P1",
+      "target": "02 Streamlit planning",
+      "title": "Make the real workflow explicit",
+      "observation": "The title emphasizes optimization. The distinctive work was a daily decision aid with hard exclusions and ranked options. Crew constraints are advertised without an obvious crew example in the reviewed pages.",
+      "change": "Suggested card — “I used a NetSuite CSV export to rank available tanks in Excel/VBA. The planner made the final call.” Label the web version a reconstruction. Show one rejected tank, one preference and one override. Demonstrate labor limits or remove that promise.",
+      "acceptance": "A visitor can trace readiness, cooling geometry, changeover and availability to a recommendation. No live ERP sync, autonomous scheduling, teamwide time savings or forecast ownership implied.",
+      "basis": "M01 M02 M11 M17 M26 M28"
+    },
+    {
+      "id": "JR-11",
+      "priority": "P1",
+      "target": "01 Streamlit CIP",
+      "title": "Replace the dosing illustration with the actual decision",
+      "observation": "The card promises dosing windows. The app assigns fermenters to brite tanks. In my run it reported 18 cleaning hours, 6 fewer than baseline, and 40 waiting hours, 29 fewer.",
+      "change": "Card — “Match ready batches to brite tanks and compare cleaning time and waiting time against first-come, first-served.” Draw two tank assignments with a short versus full clean. Add a workplace note about tracking cycles, duration and inventory. Describe roughly 20% lower use as a reported workplace estimate, with chemical and energy measurement limits.",
+      "acceptance": "Separate demo hours from workplace consumption. Never translate the sample’s 25% time reduction into chemical or cash savings. Explain why three additional acid cleans accompany three fewer full cleans.",
+      "basis": "M04 M28 M48"
+    },
+    {
+      "id": "JR-12",
+      "priority": "P1",
+      "target": "05 Streamlit scale-up",
+      "title": "Correct the card’s scope",
+      "observation": "The card promises vessel sizing, utilities and expansion throughput. The calculator centers on recipe quantities, efficiency, hops, yeast, water, yield and a brew sheet.",
+      "change": "Rename “Pilot-to-production recipe calculator”. Copy — “Scale a trial recipe for production, adjust for brewhouse efficiency, and export a brew sheet.” Replace vessel bars with a small recipe comparison.",
+      "acceptance": "Every feature named on the card is visible in the app. Show units and explain why hop additions may not scale linearly.",
+      "basis": "M16"
+    },
+    {
+      "id": "JR-13",
+      "priority": "P1",
+      "target": "04 Streamlit project management",
+      "title": "Distinguish the fictional factory from real project work",
+      "observation": "The card sells capital milestones. The destination is Meridian Precision Mfg’s Manufacturing Excellence Hub with DMAIC, Agile, root cause and financial sections. “Light Theme” reads like a build note.",
+      "change": "Rename “Continuous improvement project workspace”. Label Meridian a fictional example. Add a short real centrifuge commissioning story covering parameters, startup faults, supervised runs and sign-off. Remove theme wording. Do not imply budget authority or a Six Sigma credential.",
+      "acceptance": "A reviewer can follow one example from problem to verification. Hypothetical financial gains are labeled and separate from James’s work.",
+      "basis": "M09 M60A"
+    },
+    {
+      "id": "JR-14",
+      "priority": "P1",
+      "target": "10 #/planner",
+      "title": "Explain what can actually be produced",
+      "observation": "Baseline shows 4,836 bbl scheduled against 4,920 demand despite five material shortages. Late hops leaves all four headline numbers unchanged. A reader cannot tell whether material limits constrain release.",
+      "change": "Label the current output “Tank capacity plan” if materials only flag risks. Show the first affected batch, short quantity and date, projected receipt and recovery action. Add a release-ready total only if inventory is allocated by date. Describe demand as supplied inputs.",
+      "acceptance": "Baseline gap 84 bbl, outage gap 840, IPA spike gap 528 for the reviewed seed. Late hops must show a dated downstream difference or explain no impact. Check all tank intervals including CIP before displaying a zero-conflict badge.",
+      "basis": "M17 M27 M28"
+    },
+    {
+      "id": "JR-15",
+      "priority": "P1",
+      "target": "12 #/cellar-controls",
+      "title": "Make operator judgment visible",
+      "observation": "The FV-03 fill command during cleaning correctly triggered IL-01. After cycling faults and clearing, earlier entries still appeared as Active alarm. Clear and acknowledge have unclear meanings.",
+      "change": "Keep the illustration-only warning. Separate active condition, returned-to-normal, acknowledgement and history. Show the operator’s next check, distinguish requested from observed valve state and explain that the simulated response belongs to this model.",
+      "acceptance": "Test each fault independently, then in succession. Acknowledging a persistent fault must not remove the condition. A cleared condition must be distinguishable from a latched alarm. Confirm lost communications inhibits commands.",
+      "basis": "M46 M48 M51 M54"
+    },
+    {
+      "id": "JR-16",
+      "priority": "P1",
+      "target": "03 Streamlit analytics + 09",
+      "title": "Give the dashboards different jobs",
+      "observation": "Plant Analytics has six pages including line and shift analysis. Ops KPI has SQL and a downtime Pareto. Generic card wording makes them look interchangeable.",
+      "change": "Name 03 “Find the shift losing output” and 09 “Audit the numbers behind a KPI”. Give 03 a worked path from overall loss to line, shift and next investigation. Give 09 a reconciliation example. Use actual observations from each dataset.",
+      "acceptance": "Each card states a different question and ends with a different decision. Avoid treating correlation between shift and performance as causal.",
+      "basis": "M06 M07 O01"
+    },
+    {
+      "id": "JR-17",
+      "priority": "P1",
+      "target": "11 #/journey-qa",
+      "title": "Connect the campaign to your earlier career",
+      "observation": "The blocked preview is effective. Fixing three checks produced 186 sends, 14 suppressed and 93 per arm. The portfolio gives little reason for a brewing candidate to have built this.",
+      "change": "Add “At Oracle Responsys I used SQL to select audiences and built automated campaigns. This fictional reorder journey shows the checks I’d run before launch.” Explain mock URL rules. Keep the preview and show what failed for one recipient.",
+      "acceptance": "Test missing names, invalid URL, disabled footer, zero audience and suppressed contacts. Label 7 versus 10 clicks as illustrative, with no winner claim. Invalidate stale results when inputs change.",
+      "basis": "O01 O02 I06"
+    },
+    {
+      "id": "JR-18",
+      "priority": "P1",
+      "target": "07 + 08 experience notes",
+      "title": "Avoid implying ERP consulting or warehouse infrastructure ownership",
+      "observation": "The fictional setting includes NetSuite, SAP, QuickBooks and warehouse APIs. The examples can be mistaken for deployed client systems.",
+      "change": "07 — “I supported system testing, defect follow-up, go-live checks and training. This sample applies those skills to a fictional migration.” 08 — “I worked with REST/JSON and data feeds in enterprise marketing. This order flow is a simulation.”",
+      "acceptance": "Show each note before the interactive task. Do not claim implementation ownership across the listed ERP vendors or production API infrastructure.",
+      "basis": "M59 I07 O04"
+    },
+    {
+      "id": "JR-19",
+      "priority": "P2",
+      "target": "/ card design",
+      "title": "Keep the industrial style and make the artwork informative",
+      "observation": "The charcoal, amber and muted teal palette feels cohesive. The large decorative grid images use prime space before the decision or outcome. Five cards say Streamlit app while others list audiences.",
+      "change": "Put the question first. Use a compact evidence graphic with units and a caption. For cooling, show commanded lower versus observed upper. For planning, show two bookings and a cleaning gap. Use separate host and domain labels.",
+      "acceptance": "At desktop and phone widths a title and useful question precede the first oversized graphic. Decorative images are ignored by assistive technology and informative graphics have accurate alternatives.",
+      "basis": "Design"
+    },
+    {
+      "id": "JR-20",
+      "priority": "P2",
+      "target": "/ navigation",
+      "title": "Make links predictable and shareable",
+      "observation": "Every action reads Launch demo, but five are links and seven are buttons. Cooling is 06 on the grid and 01 inside. The KPI card changes from 09 to 04.",
+      "change": "Use stable project slugs and descriptive links, remove competing numbering and label external destinations. Preserve filter and scroll position on return. Give each embedded case a shareable interactive URL and unique page title.",
+      "acceptance": "Open in new tab, reload and use Back from a filtered list. Verify the same project and filter return. Give external apps a short local summary in case of a cold start.",
+      "basis": "Design"
+    },
+    {
+      "id": "JR-21",
+      "priority": "P2",
+      "target": "/ filters and narrow screens",
+      "title": "Expose selected state and improve touch access",
+      "observation": "The category buttons measured 28 px high without aria-pressed. Counts after filtering were 3, 4, 2, 3 and 12 for All. The narrower rendering hid the header link.",
+      "change": "Use toggle buttons with aria-pressed, visible keyboard focus, wrapping and about 44 px touch height. Announce the updated count. Keep a route to contact. Give tables and timelines local horizontal scrolling with meaningful labels.",
+      "acceptance": "Keyboard-test every filter. Test actual 320, 375, 390 and 768 CSS px widths, 200% zoom and reduced motion. No body-level horizontal scrolling or clipped controls. Phone sizing remains unverified.",
+      "basis": "Design"
+    },
+    {
+      "id": "JR-22",
+      "priority": "P2",
+      "target": "All embedded overviews",
+      "title": "Remove scaffolding and repetitive text",
+      "observation": "“Foothill Fermentation Co..” has double punctuation. Technical notes about API keys, seed, no AI model and deployment readiness compete with the work. The homepage footer still says Ready for static Vercel deployment.",
+      "change": "Keep one visible synthetic-data label. Move implementation details and seed to How it works. Replace generic opening paragraphs with one first-person decision. Standardize James G. Real and add a footer contact path.",
+      "acceptance": "Search all views for duplicate periods, deployment notes and redundant boilerplate. Preserve privacy notices near CSV imports and simulation warnings near controls.",
+      "basis": "Design"
+    },
+    {
+      "id": "JR-23",
+      "priority": "P2",
+      "target": "08 #/integration",
+      "title": "Show why replay is safe",
+      "observation": "Each failure maps to a single prescribed fix. A timeout alone cannot establish that a warehouse did not process the order.",
+      "change": "Add a simulated timeout after acceptance. Let visitors reconcile by order reference before replay. Show a stable request identifier, previous response and one final warehouse record.",
+      "acceptance": "Replay a successful order twice. Only one warehouse record exists. A duplicate response distinguishes already accepted from newly delivered. Keep all actions simulated.",
+      "basis": "I07"
+    },
+    {
+      "id": "JR-24",
+      "priority": "P2",
+      "target": "About and case footers",
+      "title": "Bring leadership and training into the portfolio",
+      "observation": "Software dominates the page. A short example of training operators would show how the tools fit into a shift.",
+      "change": "Add a concise About section with mechanical engineering, brewing diploma, Sierra Nevada, progression from brewer to managing multi-shift production at my former brewery, Responsys and Movable Ink. Include one example of a shift handoff or commissioning sign-off. Distinguish SCADA operation, recipe changes and PLC diagnostics from PLC authorship.",
+      "acceptance": "All experience statements trace to reviewed history. No invented credentials, production deployments, employer endorsements, private screenshots or internal data.",
+      "basis": "M05 M08 M46 M48 M51 M60A M03"
+    }
+  ]
+}

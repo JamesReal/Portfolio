@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PortfolioHub } from './components/PortfolioHub.tsx';
-import type { ModuleId } from './data/modules.ts';
+import { PORTFOLIO_MODULES, type ModuleId, type PortfolioArea } from './data/modules.ts';
 import { CaseFileModule } from './modules/case-file/CaseFileModule.tsx';
 import { CellarControlsModule } from './modules/cellar-controls/CellarControlsModule.tsx';
 import { GoLiveModule } from './modules/go-live/GoLiveModule.tsx';
@@ -21,12 +21,14 @@ const VALID_IDS = new Set<ModuleId>([
 ]);
 
 function readModuleFromHash(): ModuleId {
-  const raw = window.location.hash.replace(/^#\/?/, '') as ModuleId;
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as ModuleId;
   return VALID_IDS.has(raw) ? raw : 'portfolio';
 }
 
 export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>(() => readModuleFromHash());
+  const [selectedArea, setSelectedArea] = useState<'ALL' | PortfolioArea>('ALL');
+  const savedScrollRef = useRef<number>(0);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -36,10 +38,30 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  // JR-20: unique page title per route
+  useEffect(() => {
+    if (activeModule === 'portfolio') {
+      document.title = 'James G. Real — I engineer practical solutions to keep operations running smoothly';
+    } else {
+      const entry = PORTFOLIO_MODULES.find((m) => m.id === activeModule);
+      document.title = entry ? `${entry.title} · James G. Real` : 'James G. Real';
+    }
+  }, [activeModule]);
+
   const navigate = (next: ModuleId) => {
+    if (activeModule === 'portfolio' && next !== 'portfolio') {
+      savedScrollRef.current = window.scrollY;
+    }
     window.location.hash = next === 'portfolio' ? '' : `#/${next}`;
     setActiveModule(next);
-    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    if (next === 'portfolio') {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: savedScrollRef.current, behavior: 'auto' });
+      });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   };
 
   const back = () => navigate('portfolio');
@@ -60,6 +82,12 @@ export default function App() {
     case 'cellar-controls':
       return <CellarControlsModule onBackToPortfolio={back} />;
     default:
-      return <PortfolioHub onLaunchModule={(id) => navigate(id)} />;
+      return (
+        <PortfolioHub
+          selectedArea={selectedArea}
+          onSelectArea={setSelectedArea}
+          onLaunchModule={(id) => navigate(id)}
+        />
+      );
   }
 }

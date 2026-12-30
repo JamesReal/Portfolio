@@ -10,60 +10,80 @@ interface FailurePlaybook {
   label: string;
   cause: string;
   recommendation: string;
-  replyTemplate: (msg: ApiMessageRecord) => string;
 }
 
 const PLAYBOOKS: Record<FailureKind, FailurePlaybook> = {
   expired_token: {
     label: 'Expired token',
     cause: 'The simulated OAuth bearer token expired before the warehouse API validated the request.',
-    recommendation: 'Refresh the API bearer token and retry the request.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nWe saw a brief authorization issue preventing order ${m.orderId} from syncing to the warehouse. We rotated the integration token and are confirming delivery now—no action is needed on your side.\n\nBest,\nFoothill Support`,
+    recommendation: 'Refresh the OAuth bearer token (does not rotate client secrets) and retry.',
   },
   missing_field: {
     label: 'Missing field',
     cause: 'Required field "shipToZip" was omitted from the order payload sent to the warehouse API.',
-    recommendation: 'Populate the missing shipToZip value (e.g., 97401) and resend.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nOrder ${m.orderId} paused before reaching our warehouse because the shipping postal code was missing. We have added the verified postal code and re-queued the order for fulfillment.\n\nBest,\nFoothill Support`,
+    recommendation: 'Populate the missing shipToZip value (97401) and resend.',
   },
   unknown_product_code: {
     label: 'Unknown product code',
-    cause: 'The legacy SKU "IPA-OLD-12" does not exist in the warehouse catalog.',
+    cause: 'Legacy SKU "IPA-OLD-12" does not exist in the simulated warehouse catalog.',
     recommendation: 'Map the legacy SKU to valid product code "FF-CI-120" (Canal IPA) and retry.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nYour order ${m.orderId} referenced a retired SKU (IPA-OLD-12). We mapped it to the current Canal IPA SKU (FF-CI-120) so fulfillment stays on schedule. Please let us know if you need any changes.\n\nBest,\nFoothill Support`,
   },
   rate_limit: {
     label: 'Rate limit (429)',
-    cause: 'The warehouse API received more than 20 requests/second and throttled this order.',
-    recommendation: 'Apply exponential backoff delay (1500 ms) before retrying.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nOrder ${m.orderId} hit a temporary rate limit during peak order sync. It is queued for an automatic retry with backoff and will confirm shortly.\n\nBest,\nFoothill Support`,
+    cause: 'The warehouse API throttled requests after exceeding the simulated rate limit.',
+    recommendation: 'Apply backoff delay (1500 ms) before retrying.',
   },
   timeout: {
     label: 'Gateway timeout',
-    cause: 'The warehouse endpoint did not reply within the 2000 ms client timeout.',
+    cause: 'The warehouse endpoint did not respond inside the 2000 ms client timeout.',
     recommendation: 'Increase client timeout to 10000 ms and retry with the existing Idempotency-Key.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nOrder ${m.orderId} timed out waiting on the warehouse gateway. We increased the timeout window and retried safely using an idempotency key to prevent duplicates.\n\nBest,\nFoothill Support`,
+  },
+  timeout_after_accept: {
+    label: 'Timeout after acceptance',
+    cause: 'Client timed out at 2000 ms, but the warehouse had already accepted the order behind the timeout.',
+    recommendation: 'Reconcile by order reference before replaying so you confirm acceptance without creating a duplicate.',
   },
   duplicate_message: {
     label: 'Duplicate message',
-    cause: 'The order system re-sent an order with the same orderId without attaching an Idempotency-Key header.',
+    cause: 'The order system re-sent the same orderId without attaching an Idempotency-Key header.',
     recommendation: 'Attach the Idempotency-Key header so the warehouse deduplicates and preserves a single order.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nWe detected a duplicate transmission for order ${m.orderId}. Our idempotency check blocked a second warehouse order, so you will only receive and be billed for one shipment.\n\nBest,\nFoothill Support`,
   },
   none: {
     label: 'Delivered',
     cause: 'Order synced cleanly with zero errors.',
-    recommendation: 'No fix required. Retrying a delivered message safely returns the existing warehouse reference.',
-    replyTemplate: (m) =>
-      `Hi ${m.accountName} team,\n\nConfirming order ${m.orderId} was accepted by our warehouse (ref WH-${m.orderId}).\n\nBest,\nFoothill Support`,
+    recommendation: 'No fix required. Replaying a delivered message returns the existing warehouse reference.',
   },
 };
+
+function buildVerifiedReply(msg: ApiMessageRecord): string {
+  if (msg.status === 'Delivered') {
+    if (msg.lastOutcomeKind === 'reconciled_existing' || msg.lastOutcomeKind === 'idempotent_replay') {
+      return `Hi ${msg.accountName} team,\n\nWe checked order ${msg.orderId} against our warehouse records and confirmed it is already accepted as reference WH-${msg.orderId}. No duplicate shipment was created.\n\nBest,\nFoothill Support`;
+    }
+    return `Hi ${msg.accountName} team,\n\nConfirming order ${msg.orderId} synced to our warehouse and was accepted as reference WH-${msg.orderId}.\n\nBest,\nFoothill Support`;
+  }
+
+  // Strictly truthful failure templates grounded in the actual failure state
+  const failureReasonByKind: Record<FailureKind, string> = {
+    expired_token: 'The warehouse rejected the authorization token.',
+    missing_field: 'The order payload is missing the shipping postal code.',
+    unknown_product_code: 'The SKU sent on the order is not recognized by the warehouse catalog.',
+    rate_limit: 'The warehouse temporarily rate-limited incoming order sync requests.',
+    timeout: 'The request timed out before receiving a warehouse response.',
+    timeout_after_accept: 'The request timed out before receiving a reply, so we are verifying the order reference before retrying.',
+    duplicate_message: 'A duplicate transmission lacked an idempotency key and was held to prevent a second shipment.',
+    none: '',
+  };
+
+  const retryNote =
+    msg.lastOutcomeKind === 'retry_failed_no_fix'
+      ? ' A retry without changes returned the same error.'
+      : msg.lastOutcomeKind === 'retry_failed_wrong_fix'
+        ? ' Our last retry attempt did not resolve the error.'
+        : '';
+
+  return `Hi ${msg.accountName} team,\n\nOrder ${msg.orderId} hasn’t synced yet. ${failureReasonByKind[msg.failureKind]}${retryNote} We’re checking the issue before retrying and will confirm once the warehouse returns a reference.\n\nBest,\nFoothill Support`;
+}
 
 const FIX_OPTIONS = [
   { id: '', label: 'No fix (retry as-is)' },
@@ -72,6 +92,7 @@ const FIX_OPTIONS = [
   { id: 'map_valid_sku', label: 'Map SKU to valid code (FF-CI-120)' },
   { id: 'backoff_retry', label: 'Apply backoff retry (1500 ms)' },
   { id: 'increase_timeout_retry', label: 'Increase timeout (10000 ms)' },
+  { id: 'reconcile_by_order_ref', label: 'Reconcile by order reference (before replay)' },
   { id: 'enforce_idempotency_key', label: 'Attach Idempotency-Key header' },
 ];
 
@@ -89,6 +110,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 1,
       deliveredCount: 0,
       appliedFix: null,
+      lastOutcomeKind: 'initial_failure',
       idempotencyKey: 'idem-ord-5101',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -109,6 +131,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 1,
       deliveredCount: 0,
       appliedFix: null,
+      lastOutcomeKind: 'initial_failure',
       idempotencyKey: 'idem-ord-5102',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -129,6 +152,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 1,
       deliveredCount: 0,
       appliedFix: null,
+      lastOutcomeKind: 'initial_failure',
       idempotencyKey: 'idem-ord-5103',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -149,6 +173,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 1,
       deliveredCount: 0,
       appliedFix: null,
+      lastOutcomeKind: 'initial_failure',
       idempotencyKey: 'idem-ord-5104',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -169,6 +194,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 1,
       deliveredCount: 0,
       appliedFix: null,
+      lastOutcomeKind: 'initial_failure',
       idempotencyKey: 'idem-ord-5105',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -190,6 +216,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 2,
       deliveredCount: 0,
       appliedFix: null,
+      lastOutcomeKind: 'initial_failure',
       idempotencyKey: 'idem-ord-5106',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -197,6 +224,32 @@ function createInitialMessages(): ApiMessageRecord[] {
       },
       requestBody: { orderId: 'ORD-5106', sku: 'FF-RL-120', qtyCases: 20, shipToZip: '94107' },
       responseBody: { error: 'duplicate_conflict', detail: 'Missing Idempotency-Key on repeated orderId.' },
+    },
+    {
+      id: 'MSG-9008',
+      orderId: 'ORD-5108',
+      accountName: c[7].accountName,
+      timestamp: '2026-12-29 09:08:19',
+      failureKind: 'timeout_after_accept',
+      status: 'Failed',
+      httpStatus: 504,
+      attempts: 1,
+      deliveredCount: 0,
+      appliedFix: null,
+      warehouseAcceptedBehindTimeout: true,
+      lastOutcomeKind: 'initial_failure',
+      idempotencyKey: 'idem-ord-5108',
+      requestHeaders: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer sim_tok_valid',
+        'Idempotency-Key': 'idem-ord-5108',
+        'X-Timeout-Ms': '2000',
+      },
+      requestBody: { orderId: 'ORD-5108', sku: 'FF-RL-120', qtyCases: 12, shipToZip: '95630' },
+      responseBody: {
+        error: 'gateway_timeout',
+        detail: 'No response inside 2000ms. Upstream status unknown — reconcile by order reference before replay.',
+      },
     },
     {
       id: 'MSG-9007',
@@ -209,6 +262,7 @@ function createInitialMessages(): ApiMessageRecord[] {
       attempts: 1,
       deliveredCount: 1,
       appliedFix: null,
+      lastOutcomeKind: 'delivered_initial',
       idempotencyKey: 'idem-ord-5107',
       requestHeaders: {
         'Content-Type': 'application/json',
@@ -216,7 +270,7 @@ function createInitialMessages(): ApiMessageRecord[] {
         'Idempotency-Key': 'idem-ord-5107',
       },
       requestBody: { orderId: 'ORD-5107', sku: 'FF-CI-120', qtyCases: 16, shipToZip: '97402' },
-      responseBody: { status: 'accepted', warehouseRef: 'WH-ORD-5107' },
+      responseBody: { status: 'newly_delivered', warehouseRef: 'WH-ORD-5107' },
     },
   ];
 }
@@ -227,7 +281,7 @@ interface IntegrationModuleProps {
 
 export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps) {
   const meta = PORTFOLIO_MODULES.find((m) => m.id === 'integration')!;
-  const [shellTab, setShellTab] = useState<ShellTab>('overview');
+  const [shellTab, setShellTab] = useState<ShellTab>('demo');
   const [messages, setMessages] = useState<ApiMessageRecord[]>(createInitialMessages);
   const [selectedId, setSelectedId] = useState<string>('MSG-9001');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Failed' | 'Delivered'>('ALL');
@@ -264,7 +318,7 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
 
   const activeMsg = messages.find((m) => m.id === selectedId) ?? messages[0];
   const playbook = PLAYBOOKS[activeMsg.failureKind];
-  const draftReply = playbook.replyTemplate(activeMsg);
+  const draftReply = buildVerifiedReply(activeMsg);
 
   const handleRetry = () => {
     const outcome = evaluateApiRetry(activeMsg, selectedFix || null);
@@ -285,24 +339,24 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
+      experienceNote="I worked with REST/JSON and data feeds in enterprise marketing. This order flow is a simulation."
       simulatedBadge="Simulated Order → Warehouse API"
       howItWorks={{
         logic: [
-          'Every message flows through `evaluateApiRetry`, which maps each failure mode to a single required remediation.',
-          'Retrying without a fix (or with the wrong fix) increments attempts and keeps the message in Failed status.',
-          'Delivered orders always check `deliveredCount >= 1` and return an idempotent replay response — guaranteeing a second warehouse order is never created.',
+          'Customer reply drafts are generated strictly from the message’s last verified event — failed retries never claim a fix happened.',
+          'Includes a Timeout After Acceptance case (ORD-5108) where reconciling by order reference proves the warehouse already accepted the order before replaying.',
+          'Replaying any delivered order returns status "already_accepted" with the existing warehouse reference, keeping warehouse orders created = 1.',
         ],
         assumptions: [
-          'All API requests, headers, responses, and OAuth tokens are simulated in browser memory.',
-          'Warehouse SKU catalog uses the shared Foothill product IDs (e.g., FF-CI-120 for Canal IPA).',
+          'All HTTP calls, OAuth tokens, and warehouse records exist purely in browser memory.',
+          'Refreshing an expired bearer token is distinguished from rotating long-lived credentials.',
         ],
         limits: [
-          'Draft customer replies use deterministic templates rather than live ticketing or email systems.',
-          'No real network calls or webhook retries are issued.',
+          'No real network requests, webhook retries, or customer emails are sent.',
         ],
       }}
     >
-      {/* Pipeline banner + Filters */}
+      {/* Filters */}
       <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="relative">
@@ -363,10 +417,7 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
                     <span className="font-mono text-xs font-semibold text-[#e8eef2] tabular-nums">
                       {msg.orderId} · HTTP {msg.httpStatus}
                     </span>
-                    <StatusLabel
-                      tone={msg.status === 'Delivered' ? 'ok' : 'error'}
-                      label={msg.status}
-                    />
+                    <StatusLabel tone={msg.status === 'Delivered' ? 'ok' : 'error'} label={msg.status} />
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs text-[#9eb1bf]">
                     <span className="truncate">{msg.accountName}</span>
@@ -378,13 +429,13 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
           </div>
         </div>
 
-        {/* Inspector + Fix + Customer Reply */}
+        {/* Inspector + Fix + Verified Customer Reply */}
         <div className="lg:col-span-7 space-y-5">
           <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-mono text-[#9eb1bf]">
-                  {activeMsg.id} · Attempts: {activeMsg.attempts} · Warehouse orders created: {activeMsg.deliveredCount}
+                  {activeMsg.idempotencyKey} · Attempts: {activeMsg.attempts} · Warehouse orders created: {activeMsg.deliveredCount}
                 </p>
                 <h2 className="font-display text-xl font-semibold text-[#e8eef2] mt-0.5">
                   {activeMsg.orderId} — {PLAYBOOKS[activeMsg.failureKind].label}
@@ -392,7 +443,13 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
               </div>
               <StatusLabel
                 tone={activeMsg.status === 'Delivered' ? 'ok' : 'error'}
-                label={activeMsg.status === 'Delivered' ? 'Delivered (1 order)' : `Failed (${activeMsg.httpStatus})`}
+                label={
+                  activeMsg.status === 'Delivered'
+                    ? activeMsg.lastOutcomeKind === 'reconciled_existing' || activeMsg.lastOutcomeKind === 'idempotent_replay'
+                      ? 'Already accepted (1 record)'
+                      : 'Delivered (1 record)'
+                    : `Failed (${activeMsg.httpStatus})`
+                }
               />
             </div>
 
@@ -402,12 +459,11 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
                 <p className="text-[#e8eef2] leading-relaxed">{playbook.cause}</p>
               </div>
               <div className="space-y-1">
-                <h3 className="font-medium text-[#7fd6c2]">Recommended fix</h3>
+                <h3 className="font-medium text-[#7fd6c2]">Recommended action</h3>
                 <p className="text-[#e8eef2] leading-relaxed">{playbook.recommendation}</p>
               </div>
             </div>
 
-            {/* Fix selector + Retry */}
             <div className="pt-3 border-t border-[#4a6172]/30 flex flex-wrap items-center gap-3">
               <select
                 aria-label="Choose fix to apply before retry"
@@ -425,7 +481,7 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#ffc65c] text-[#0e171f] hover:bg-[#ffd480] cursor-pointer whitespace-nowrap"
               >
                 <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Retry message</span>
+                <span>Retry / Reconcile</span>
               </button>
             </div>
 
@@ -436,7 +492,6 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
             )}
           </div>
 
-          {/* Request & Response Viewer */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-4 space-y-2">
               <h3 className="font-display text-xs font-semibold text-[#e8eef2]">Request headers &amp; JSON</h3>
@@ -452,10 +507,12 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
             </div>
           </div>
 
-          {/* Draft Customer Reply */}
+          {/* Truthful Customer Reply Derived From Last Verified Event */}
           <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-xs font-semibold text-[#e8eef2]">Draft customer reply (template)</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-xs font-semibold text-[#e8eef2]">Draft customer reply (generated from last verified state)</h3>
+              </div>
               <button
                 type="button"
                 onClick={handleCopyReply}
@@ -465,7 +522,7 @@ export function IntegrationModule({ onBackToPortfolio }: IntegrationModuleProps)
                 <span>{copiedReply ? 'Copied' : 'Copy draft'}</span>
               </button>
             </div>
-            <pre className="whitespace-pre-wrap font-sans text-xs text-[#9eb1bf] bg-[#0e171f] border border-[#4a6172]/40 rounded p-3 leading-relaxed">
+            <pre className="whitespace-pre-wrap font-sans text-xs text-[#e8eef2] bg-[#0e171f] border border-[#4a6172]/40 rounded p-3 leading-relaxed">
               {draftReply}
             </pre>
           </div>

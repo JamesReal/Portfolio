@@ -12,24 +12,20 @@ interface JourneyQaModuleProps {
 
 export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
   const meta = PORTFOLIO_MODULES.find((m) => m.id === 'journey-qa')!;
-  const [shellTab, setShellTab] = useState<ShellTab>('overview');
+  const [shellTab, setShellTab] = useState<ShellTab>('demo');
 
-  // Segment criteria
   const [region, setRegion] = useState<string>('ALL');
   const [segment, setSegment] = useState<string>('ALL');
   const [minOrders, setMinOrders] = useState<number>(1);
   const [maxDaysSinceOrder, setMaxDaysSinceOrder] = useState<number>(120);
 
-  // Journey config
   const [waitDays, setWaitDays] = useState<number>(3);
   const [conditionRule, setConditionRule] = useState<string>('No order in 30 days');
 
-  // Email & QA fields (start intentionally with broken QA states so visitor fixes them!)
   const [firstNameFallback, setFirstNameFallback] = useState<string>('');
   const [ctaUrl, setCtaUrl] = useState<string>('https://foothill.example/broken-link');
   const [includeUnsubscribe, setIncludeUnsubscribe] = useState<boolean>(false);
 
-  // Simulated send results
   const [sentSnapshot, setSentSnapshot] = useState<{
     sentCount: number;
     suppressedCount: number;
@@ -37,6 +33,8 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
     variantB: { sent: number; opens: number; clicks: number };
     smallSample: boolean;
   } | null>(null);
+
+  const invalidateSend = () => setSentSnapshot(null);
 
   const handleReset = () => {
     setRegion('ALL');
@@ -77,7 +75,6 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
     const total = audience.sendable.length;
     const splitA = Math.ceil(total / 2);
     const splitB = total - splitA;
-    // Deterministic simulated A/B outcome (no random flicker)
     setSentSnapshot({
       sentCount: total,
       suppressedCount: audience.suppressedExcluded.length,
@@ -102,20 +99,20 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
+      experienceNote="At Oracle Responsys I used SQL to select audiences and built automated campaigns. This fictional reorder journey shows the checks I’d run before launch."
       simulatedBadge="Simulated email service · No real email sent"
       howItWorks={{
         logic: [
-          'Segment builder filters the 200 synthetic Foothill Fermentation accounts in real time and always separates suppressed contacts before counting sendable recipients.',
-          'QA gate evaluates four blocking rules (fallback values for missing names, valid non-broken https:// CTA URL, unsubscribe link present, and suppression enforcement).',
-          'The simulated send button stays strictly disabled until every blocking QA check passes.',
-          'A/B results are computed deterministically and automatically flagged when audience size < 100 contacts.',
+          'Segment builder filters the 200 synthetic accounts and always removes suppressed contacts before calculating sendable volume.',
+          'QA gate blocks simulated sends until missing personalization fallbacks, valid https:// CTA URL, and unsubscribe footer all pass.',
+          'Changing any segment or QA input invalidates prior simulated send results so stale metrics never linger.',
         ],
         assumptions: [
-          'Zero external SMTP or marketing automation APIs are connected; no email ever leaves the browser.',
-          'A 50/50 split assigns contacts to Variant A (product spotlight) and Variant B (direct reorder offer).',
+          'Mock URL rules check https:// syntax and flag known test URLs (like "broken-link" or localhost) instead of issuing live HTTP requests.',
+          'Simulated A/B results are illustrative only — no winner is claimed.',
         ],
         limits: [
-          'Link checking validates URL syntax and catches known broken test URLs rather than performing live HTTP HEAD requests.',
+          'Zero external SMTP or marketing API connections; no real emails are ever sent.',
         ],
       }}
     >
@@ -139,7 +136,7 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
                 min={1}
                 max={30}
                 value={waitDays}
-                onChange={(e) => setWaitDays(Math.max(1, Number(e.target.value) || 1))}
+                onChange={(e) => { setWaitDays(Math.max(1, Number(e.target.value) || 1)); invalidateSend(); }}
                 aria-label="Wait days"
                 className="w-12 px-1.5 py-0.5 rounded bg-[#17232e] border border-[#4a6172] text-[#e8eef2] font-mono tabular-nums"
               />
@@ -152,7 +149,7 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
             <select
               aria-label="Journey condition"
               value={conditionRule}
-              onChange={(e) => setConditionRule(e.target.value)}
+              onChange={(e) => { setConditionRule(e.target.value); invalidateSend(); }}
               className="mt-0.5 w-full bg-[#17232e] border border-[#4a6172] rounded px-1.5 py-0.5 text-[#e8eef2]"
             >
               <option>No order in 30 days</option>
@@ -177,7 +174,7 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
               <span className="text-[#9eb1bf]">Region</span>
               <select
                 value={region}
-                onChange={(e) => { setRegion(e.target.value); setSentSnapshot(null); }}
+                onChange={(e) => { setRegion(e.target.value); invalidateSend(); }}
                 className="w-full px-3 py-2 rounded-md bg-[#0e171f] border border-[#4a6172] text-[#e8eef2]"
               >
                 <option value="ALL">All regions</option>
@@ -191,7 +188,7 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
               <span className="text-[#9eb1bf]">Segment</span>
               <select
                 value={segment}
-                onChange={(e) => { setSegment(e.target.value); setSentSnapshot(null); }}
+                onChange={(e) => { setSegment(e.target.value); invalidateSend(); }}
                 className="w-full px-3 py-2 rounded-md bg-[#0e171f] border border-[#4a6172] text-[#e8eef2]"
               >
                 <option value="ALL">All segments</option>
@@ -208,7 +205,7 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
                 min={1}
                 max={12}
                 value={minOrders}
-                onChange={(e) => { setMinOrders(Number(e.target.value)); setSentSnapshot(null); }}
+                onChange={(e) => { setMinOrders(Number(e.target.value)); invalidateSend(); }}
                 className="w-full accent-[#ffc65c]"
               />
             </label>
@@ -220,7 +217,7 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
                 max={120}
                 step={5}
                 value={maxDaysSinceOrder}
-                onChange={(e) => { setMaxDaysSinceOrder(Number(e.target.value)); setSentSnapshot(null); }}
+                onChange={(e) => { setMaxDaysSinceOrder(Number(e.target.value)); invalidateSend(); }}
                 className="w-full accent-[#7fd6c2]"
               />
             </label>
@@ -247,17 +244,17 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
               <input
                 type="text"
                 value={firstNameFallback}
-                onChange={(e) => setFirstNameFallback(e.target.value)}
+                onChange={(e) => { setFirstNameFallback(e.target.value); invalidateSend(); }}
                 placeholder="e.g., Partner"
                 className="w-full px-3 py-1.5 rounded-md bg-[#0e171f] border border-[#4a6172] text-[#e8eef2]"
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-[#9eb1bf]">CTA link URL</span>
+              <span className="text-[#9eb1bf]">CTA link URL (mock validator)</span>
               <input
                 type="text"
                 value={ctaUrl}
-                onChange={(e) => setCtaUrl(e.target.value)}
+                onChange={(e) => { setCtaUrl(e.target.value); invalidateSend(); }}
                 className="w-full px-3 py-1.5 rounded-md bg-[#0e171f] border border-[#4a6172] text-[#e8eef2] font-mono"
               />
             </label>
@@ -265,17 +262,19 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
               <input
                 type="checkbox"
                 checked={includeUnsubscribe}
-                onChange={(e) => setIncludeUnsubscribe(e.target.checked)}
+                onChange={(e) => { setIncludeUnsubscribe(e.target.checked); invalidateSend(); }}
                 className="accent-[#7fd6c2]"
               />
               <span className="text-[#e8eef2]">Include mandatory unsubscribe link</span>
             </label>
           </div>
 
-          {/* Rendered Preview */}
           <div className="bg-[#0e171f] border border-[#4a6172]/50 rounded-md p-4 space-y-2.5 text-xs leading-relaxed">
             <div className="text-[#9eb1bf] border-b border-[#4a6172]/30 pb-2">
-              To: <span className="text-[#e8eef2]">{sampleContact.accountName}</span>
+              Sample recipient: <span className="text-[#e8eef2]">{sampleContact.accountName}</span>
+              {!sampleContact.contactFirstName.trim() && (
+                <span className="block text-[10px] text-[#ffc65c] mt-0.5">Missing first_name in record — tests fallback value</span>
+              )}
             </div>
             <p className="text-[#e8eef2]">
               Hi <span className={resolvedGreetingName === '[MISSING]' ? 'text-[#f08080] font-semibold' : 'text-[#7fd6c2] font-semibold'}>{resolvedGreetingName}</span>,
@@ -340,12 +339,12 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
         </div>
       </div>
 
-      {/* Simulated Results & A/B Comparison */}
+      {/* Simulated Results & Illustrative A/B Comparison */}
       {sentSnapshot && (
         <section className="bg-[#17232e] border border-[#7fd6c2]/60 rounded-lg p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#e8eef2]">
-              Simulated A/B Send Results (No real email sent)
+              Illustrative Simulated A/B Results (No winner claimed · No real email sent)
             </h2>
             {sentSnapshot.smallSample ? (
               <StatusLabel tone="warn" label="Small sample flag (< 100 contacts) — directional only" />
@@ -357,16 +356,16 @@ export function JourneyQaModule({ onBackToPortfolio }: JourneyQaModuleProps) {
             <div className="bg-[#0e171f] border border-[#4a6172]/50 rounded-md p-4 space-y-1">
               <div className="text-xs text-[#9eb1bf]">Variant A · Product spotlight</div>
               <div className="font-display text-xl text-[#e8eef2]">
-                {sentSnapshot.variantA.sent} sent · {sentSnapshot.variantA.sent > 0 ? Math.round((sentSnapshot.variantA.opens / sentSnapshot.variantA.sent) * 100) : 0}% open · {sentSnapshot.variantA.sent > 0 ? Math.round((sentSnapshot.variantA.clicks / sentSnapshot.variantA.sent) * 100) : 0}% click
+                {sentSnapshot.variantA.sent} sent · {sentSnapshot.variantA.opens} opens · {sentSnapshot.variantA.clicks} clicks
               </div>
-              <div className="text-xs font-mono text-[#9eb1bf]">{sentSnapshot.variantA.opens} opens / {sentSnapshot.variantA.clicks} clicks (simulated)</div>
+              <div className="text-xs font-mono text-[#9eb1bf]">Illustrative simulation only</div>
             </div>
-            <div className="bg-[#0e171f] border border-[#7fd6c2]/50 rounded-md p-4 space-y-1">
-              <div className="text-xs text-[#7fd6c2]">Variant B · Direct reorder CTA</div>
+            <div className="bg-[#0e171f] border border-[#4a6172]/50 rounded-md p-4 space-y-1">
+              <div className="text-xs text-[#9eb1bf]">Variant B · Direct reorder CTA</div>
               <div className="font-display text-xl text-[#e8eef2]">
-                {sentSnapshot.variantB.sent} sent · {sentSnapshot.variantB.sent > 0 ? Math.round((sentSnapshot.variantB.opens / sentSnapshot.variantB.sent) * 100) : 0}% open · {sentSnapshot.variantB.sent > 0 ? Math.round((sentSnapshot.variantB.clicks / sentSnapshot.variantB.sent) * 100) : 0}% click
+                {sentSnapshot.variantB.sent} sent · {sentSnapshot.variantB.opens} opens · {sentSnapshot.variantB.clicks} clicks
               </div>
-              <div className="text-xs font-mono text-[#9eb1bf]">{sentSnapshot.variantB.opens} opens / {sentSnapshot.variantB.clicks} clicks (simulated)</div>
+              <div className="text-xs font-mono text-[#9eb1bf]">Illustrative simulation only (no winner claimed)</div>
             </div>
           </div>
         </section>

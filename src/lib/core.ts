@@ -22,9 +22,11 @@ export interface CoolingPoint {
 
 /**
  * Generates deterministic temperature & valve trend for FV-03.
- * Fault ONLY occurs when fillPercent <= 55% AND fixApplied === false,
- * because the overwritten expression routes cooling demand to the UPPER
- * jacket (above the liquid line!) instead of the LOWER jacket.
+ * Matches the real diagnostic insight: BOTH the HMI and PLC report the
+ * lower valve open, because a software change removed the earlier
+ * compensation for physically reversed pneumatic air lines.
+ * At <=55% fill the commanded lower cooling reaches the UPPER jacket
+ * (headspace above the liquid line), so cooling stalls until fixed.
  */
 export function simulateCaseFileTrend(
   fillPercent: number,
@@ -45,25 +47,26 @@ export function simulateCaseFileTrend(
     const error = temp - setpointF;
     const demand = Math.max(0, Math.min(100, Math.round(error * 14)));
 
-    // Intended behavior: lower jacket cools liquid first; upper assists only when > 65% full
-    const intendedLower = demand;
-    const intendedUpper = isPartialFill ? 0 : Math.round(demand * 0.7);
+    // Intended cooling demand for each zone
+    const commandedLower = demand;
+    const commandedUpper = isPartialFill ? 0 : Math.round(demand * 0.7);
 
-    // Faulty overwritten expression reverses lower and upper valve outputs
-    const actualLower = fixApplied ? intendedLower : intendedUpper;
-    const actualUpper = fixApplied ? intendedUpper : intendedLower;
+    // HMI and PLC BOTH agree on the commanded values!
+    const hmiLowerDisplay = commandedLower;
+    const hmiUpperDisplay = commandedUpper;
 
-    // HMI was NOT updated when the PLC expression changed, so HMI still displays intended values
-    const hmiLowerDisplay = intendedLower;
-    const hmiUpperDisplay = intendedUpper;
+    // Physically observed jacket travel: when unfixed, reversed air lines
+    // send the lower command to the upper actuator and vice versa.
+    const physicalLower = fixApplied ? commandedLower : commandedUpper;
+    const physicalUpper = fixApplied ? commandedUpper : commandedLower;
 
     points.push({
       minute,
       label,
       tempF: Math.round(temp * 10) / 10,
       setpointF,
-      upperValveCmd: actualUpper,
-      lowerValveCmd: actualLower,
+      upperValveCmd: physicalUpper,
+      lowerValveCmd: physicalLower,
       hmiUpperDisplay,
       hmiLowerDisplay,
     });
@@ -71,9 +74,9 @@ export function simulateCaseFileTrend(
     // Thermal step: liquid only absorbs cooling from submerged jacket(s)
     const coolingPower = isPartialFill
       ? faultActive
-        ? 0.05 // Upper jacket is in headspace above beer -> negligible cooling!
-        : actualLower * 0.022
-      : (actualLower * 0.015 + actualUpper * 0.012);
+        ? 0.05 // Upper jacket is in headspace above beer -> negligible cooling
+        : physicalLower * 0.022
+      : physicalLower * 0.015 + physicalUpper * 0.012;
 
     const ambientGain = 0.28;
     temp = Math.max(setpointF - 0.2, Math.min(52, temp - coolingPower + ambientGain));
@@ -381,6 +384,42 @@ export function isReadyForGoLive(issues: ValidationIssue[], rowCount: number): b
   return issues.every((i) => i.severity !== 'blocking');
 }
 
+export interface LaunchReadinessSummary {
+  dataReady: boolean;
+  blockingCount: number;
+  warningCount: number;
+  remainingTasks: number;
+  launchReady: boolean;
+  statusLabel: string;
+}
+
+export function evaluateLaunchReadiness(
+  issues: ValidationIssue[],
+  rowCount: number,
+  requiredTaskStates: boolean[],
+): LaunchReadinessSummary {
+  const blockingCount = issues.filter((i) => i.severity === 'blocking').length;
+  const warningCount = issues.filter((i) => i.severity === 'warning').length;
+  const dataReady = rowCount > 0 && blockingCount === 0;
+  const remainingTasks = requiredTaskStates.filter((done) => !done).length;
+  const launchReady = dataReady && remainingTasks === 0;
+
+  let statusLabel: string;
+  if (rowCount === 0) {
+    statusLabel = 'No rows imported';
+  } else if (!dataReady) {
+    statusLabel = `Blocked · ${blockingCount} blocking data ${blockingCount === 1 ? 'error' : 'errors'}`;
+  } else if (remainingTasks > 0) {
+    statusLabel = `Data validated · ${remainingTasks} launch ${remainingTasks === 1 ? 'task' : 'tasks'} remaining`;
+  } else {
+    statusLabel = warningCount > 0
+      ? `Ready for go-live (${warningCount} warnings noted)`
+      : 'Ready for go-live';
+  }
+
+  return { dataReady, blockingCount, warningCount, remainingTasks, launchReady, statusLabel };
+}
+
 // ---------------------------------------------------------------------------
 // Module 3: Integration Debugger (API Retry & Idempotency Logic)
 // ---------------------------------------------------------------------------
@@ -391,6 +430,7 @@ export type FailureKind =
   | 'unknown_product_code'
   | 'rate_limit'
   | 'timeout'
+  | 'timeout_after_accept'
   | 'duplicate_message'
   | 'none';
 
@@ -405,6 +445,16 @@ export interface ApiMessageRecord {
   attempts: number;
   deliveredCount: number; // Must NEVER exceed 1 (idempotency!)
   appliedFix: string | null;
+  lastOutcomeKind:
+    | 'initial_failure'
+    | 'retry_failed_no_fix'
+    | 'retry_failed_wrong_fix'
+    | 'reconciled_existing'
+    | 'delivered_after_fix'
+    | 'idempotent_replay'
+    | 'delivered_initial';
+  warehouseAcceptedBehindTimeout?: boolean;
+  reconciled?: boolean;
   idempotencyKey: string;
   requestHeaders: Record<string, string>;
   requestBody: Record<string, unknown>;
@@ -423,6 +473,7 @@ export const REQUIRED_FIX_BY_KIND: Record<FailureKind, string> = {
   unknown_product_code: 'map_valid_sku',
   rate_limit: 'backoff_retry',
   timeout: 'increase_timeout_retry',
+  timeout_after_accept: 'reconcile_by_order_ref',
   duplicate_message: 'enforce_idempotency_key',
   none: 'none',
 };
@@ -431,22 +482,24 @@ export function evaluateApiRetry(
   msg: ApiMessageRecord,
   selectedFix: string | null,
 ): RetryOutcome {
-  // Already delivered orders are ALWAYS idempotent — never create a second order!
+  // Already delivered orders are ALWAYS idempotent — never create a second order
   if (msg.status === 'Delivered' && msg.deliveredCount >= 1) {
     return {
       updated: {
         ...msg,
         attempts: msg.attempts + 1,
         httpStatus: 200,
+        lastOutcomeKind: 'idempotent_replay',
         responseBody: {
-          status: 'already_delivered',
+          status: 'already_accepted',
           idempotentReplay: true,
           warehouseRef: `WH-${msg.orderId}`,
-          note: 'Duplicate retry recognized by Idempotency-Key; no second order created.',
+          idempotencyKey: msg.idempotencyKey,
+          note: 'Duplicate retry recognized by Idempotency-Key; no second warehouse order created.',
         },
       },
       succeeded: true,
-      note: 'Order already delivered. Idempotency-Key prevented a duplicate warehouse order.',
+      note: `Order already accepted (WH-${msg.orderId}). Idempotency-Key prevented a duplicate warehouse order.`,
     };
   }
 
@@ -457,10 +510,13 @@ export function evaluateApiRetry(
         ...msg,
         attempts: msg.attempts + 1,
         status: 'Failed',
+        lastOutcomeKind: selectedFix ? 'retry_failed_wrong_fix' : 'retry_failed_no_fix',
         responseBody: {
           ...msg.responseBody,
           retryAttempt: msg.attempts + 1,
-          error: 'Retry failed: root cause was not resolved.',
+          error: selectedFix
+            ? `Retry failed: "${selectedFix}" did not resolve ${msg.failureKind}.`
+            : 'Retry failed: root cause was not resolved.',
         },
       },
       succeeded: false,
@@ -484,9 +540,13 @@ export function evaluateApiRetry(
     updatedHeaders['X-Retry-Backoff-Ms'] = '1500';
   } else if (selectedFix === 'increase_timeout_retry') {
     updatedHeaders['X-Timeout-Ms'] = '10000';
+  } else if (selectedFix === 'reconcile_by_order_ref') {
+    updatedHeaders['X-Lookup-Order-Ref'] = msg.orderId;
   } else if (selectedFix === 'enforce_idempotency_key') {
     updatedHeaders['Idempotency-Key'] = msg.idempotencyKey;
   }
+
+  const isReconciled = msg.failureKind === 'timeout_after_accept';
 
   return {
     updated: {
@@ -496,20 +556,23 @@ export function evaluateApiRetry(
       httpStatus: 200,
       deliveredCount: 1, // Guaranteed single delivery
       appliedFix: selectedFix,
+      reconciled: isReconciled || msg.reconciled,
+      lastOutcomeKind: isReconciled ? 'reconciled_existing' : 'delivered_after_fix',
       requestHeaders: updatedHeaders,
       requestBody: updatedBody,
       responseBody: {
-        status: 'accepted',
+        status: isReconciled || msg.failureKind === 'duplicate_message' ? 'already_accepted' : 'newly_delivered',
         warehouseRef: `WH-${msg.orderId}`,
         idempotencyKey: msg.idempotencyKey,
-        duplicatePrevented: msg.failureKind === 'duplicate_message',
+        duplicatePrevented: isReconciled || msg.failureKind === 'duplicate_message',
       },
     },
     succeeded: true,
-    note:
-      msg.failureKind === 'duplicate_message'
-        ? 'Matched existing Idempotency-Key. Confirmed single delivery with zero duplicates.'
-        : `Fix applied (${selectedFix}). Simulated warehouse accepted ${msg.orderId}.`,
+    note: isReconciled
+      ? `Reconciled by order reference: warehouse already accepted ${msg.orderId} as WH-${msg.orderId}. Safe—no replay needed.`
+      : msg.failureKind === 'duplicate_message'
+        ? `Matched existing Idempotency-Key. Confirmed single delivery (WH-${msg.orderId}) with zero duplicates.`
+        : `Fix applied (${selectedFix}). Simulated warehouse accepted ${msg.orderId} as WH-${msg.orderId}.`,
   };
 }
 
@@ -690,10 +753,13 @@ export interface MaterialProjection {
   unit: string;
   startingStock: number;
   effectiveLeadTimeDays: number;
+  replenishmentDay: number;
   totalRequired: number;
   endingBalance: number;
   shortageDay: number | null; // day index (0..83) when balance drops < 0
   shortageQty: number;
+  firstAffectedBatchId: string | null;
+  recoveryAction: string;
 }
 
 export interface PlannerResult {
@@ -846,18 +912,15 @@ export function buildProductionPlan(
     let running = mat.stockOnHand;
     let totalRequired = 0;
     let shortageDay: number | null = null;
+    let firstAffectedBatchId: string | null = null;
+    let peakDeficit = 0;
 
-    // Order arriving after effectiveLeadTimeDays covers 60% of horizon replenishment unless delayed
+    // Order arriving after effectiveLeadTimeDays covers replenishment unless delayed
     const replenishmentDay = effectiveLeadTimeDays;
     const replenishmentQty = Math.round(mat.reorderPoint * 1.4);
 
     for (let day = 0; day < horizonDays; day++) {
-      if (day === replenishmentDay && scenario !== 'late_hops') {
-        running += replenishmentQty;
-      } else if (day === replenishmentDay && mat.id !== 'MAT-HOPS') {
-        running += replenishmentQty;
-      } else if (day === replenishmentDay && mat.id === 'MAT-HOPS' && scenario === 'late_hops') {
-        // Late hop delivery arrives 14 days later than baseline
+      if (day === replenishmentDay) {
         running += replenishmentQty;
       }
 
@@ -868,12 +931,21 @@ export function buildProductionPlan(
         const req = Math.round(prod.bom[bomKey] * b.volumeBbl);
         totalRequired += req;
         running -= req;
+        if (running < 0 && firstAffectedBatchId === null) {
+          firstAffectedBatchId = b.id;
+        }
       }
 
-      if (running < 0 && shortageDay === null) {
-        shortageDay = day;
+      if (running < 0) {
+        if (shortageDay === null) shortageDay = day;
+        if (Math.abs(running) > peakDeficit) peakDeficit = Math.abs(running);
       }
     }
+
+    const recoveryAction =
+      shortageDay !== null
+        ? `Expedite ${peakDeficit.toLocaleString()} ${mat.unit} before day ${shortageDay + 1} (receipt currently day ${replenishmentDay + 1}) or defer ${firstAffectedBatchId ?? 'affected batch'}.`
+        : 'No expedite required under current tank capacity plan.';
 
     return {
       materialId: mat.id,
@@ -881,10 +953,13 @@ export function buildProductionPlan(
       unit: mat.unit,
       startingStock: mat.stockOnHand,
       effectiveLeadTimeDays,
+      replenishmentDay,
       totalRequired,
       endingBalance: running,
       shortageDay,
-      shortageQty: running < 0 ? Math.abs(running) : 0,
+      shortageQty: peakDeficit,
+      firstAffectedBatchId,
+      recoveryAction,
     };
   });
 
@@ -1039,6 +1114,16 @@ export type TankFault =
   | 'reversed_signal'
   | 'lost_comm';
 
+export interface TankAlarmRecord {
+  id: string;
+  fault: Exclude<TankFault, 'none'>;
+  text: string;
+  nextCheck: string;
+  conditionActive: boolean; // True while fault persists in PLC/field
+  acknowledged: boolean; // Operator acknowledged the alarm
+  timestamp: string;
+}
+
 export interface CellarTank {
   id: string;
   productName: string;
@@ -1053,7 +1138,7 @@ export interface CellarTank {
   fillValveOpen: boolean;
   drainValveOpen: boolean;
   fault: TankFault;
-  alarms: Array<{ id: string; text: string; acknowledged: boolean }>;
+  alarms: TankAlarmRecord[];
   lastBlockReason: string | null;
 }
 
@@ -1077,31 +1162,61 @@ export function canTransitionState(
 }
 
 export function applyTankFault(tank: CellarTank, fault: TankFault): CellarTank {
+  // Clearing fault marks any previously active condition as returned-to-normal (history preserved!)
   if (fault === 'none') {
     return {
       ...tank,
       fault: 'none',
+      alarms: tank.alarms.map((a) => ({ ...a, conditionActive: false })),
       lastBlockReason: null,
     };
   }
 
-  const alarmLabels: Record<Exclude<TankFault, 'none'>, string> = {
-    stuck_valve: `${tank.id}: Lower glycol valve stuck at current position.`,
-    failed_sensor: `${tank.id}: RTD temperature sensor failed — cooling valves forced CLOSED (fail-safe).`,
-    reversed_signal: `${tank.id}: Cooling valve command reversed between upper and lower jackets.`,
-    lost_comm: `${tank.id}: PLC communication timeout; remote commands inhibited.`,
+  const alarmMeta: Record<Exclude<TankFault, 'none'>, { text: string; nextCheck: string }> = {
+    stuck_valve: {
+      text: `${tank.id}: Lower glycol valve stuck at current position.`,
+      nextCheck: 'Verify instrument air supply and inspect actuator stem travel in the cellar.',
+    },
+    failed_sensor: {
+      text: `${tank.id}: RTD temperature sensor failed — cooling valves forced CLOSED (fail-safe).`,
+      nextCheck: 'Cross-check tank temperature with a handheld calibrated probe before resuming Auto.',
+    },
+    reversed_signal: {
+      text: `${tank.id}: Cooling command reversed between upper and lower jackets.`,
+      nextCheck: 'Compare requested zone command with physical jacket frost/stroke at the tank manifold.',
+    },
+    lost_comm: {
+      text: `${tank.id}: PLC communication timeout; remote commands inhibited.`,
+      nextCheck: 'Confirm network link and local panel status; do not assume valve position remotely.',
+    },
   };
 
-  const nextAlarm = {
-    id: `ALM-${tank.id}-${fault}`,
-    text: alarmLabels[fault],
-    acknowledged: false,
-  };
+  // Mark prior fault conditions returned-to-normal if transitioning to a different fault
+  const updatedExisting = tank.alarms.map((a) =>
+    a.fault === fault ? a : { ...a, conditionActive: false },
+  );
+  const existingIdx = updatedExisting.findIndex((a) => a.fault === fault);
+  const ts = new Date().toISOString().slice(11, 19);
 
-  const existing = tank.alarms.some((a) => a.id === nextAlarm.id);
-  const alarms = existing
-    ? tank.alarms.map((a) => (a.id === nextAlarm.id ? { ...a, acknowledged: false } : a))
-    : [nextAlarm, ...tank.alarms];
+  let alarms: TankAlarmRecord[];
+  if (existingIdx >= 0) {
+    alarms = updatedExisting.map((a, idx) =>
+      idx === existingIdx ? { ...a, conditionActive: true, acknowledged: false, timestamp: ts } : a,
+    );
+  } else {
+    alarms = [
+      {
+        id: `ALM-${tank.id}-${fault}`,
+        fault,
+        text: alarmMeta[fault].text,
+        nextCheck: alarmMeta[fault].nextCheck,
+        conditionActive: true,
+        acknowledged: false,
+        timestamp: ts,
+      },
+      ...updatedExisting,
+    ];
+  }
 
   // CRITICAL SAFETY RULE: Failed sensor ALWAYS forces cooling valves closed!
   if (fault === 'failed_sensor') {

@@ -11,7 +11,7 @@ interface OpsKpiModuleProps {
 
 export function OpsKpiModule({ onBackToPortfolio }: OpsKpiModuleProps) {
   const meta = PORTFOLIO_MODULES.find((m) => m.id === 'ops-kpi')!;
-  const [shellTab, setShellTab] = useState<ShellTab>('overview');
+  const [shellTab, setShellTab] = useState<ShellTab>('demo');
   const [daysWindow, setDaysWindow] = useState<30 | 60 | 90>(90);
   const [productId, setProductId] = useState<string>('ALL');
   const [tankId, setTankId] = useState<string>('ALL');
@@ -40,14 +40,14 @@ export function OpsKpiModule({ onBackToPortfolio }: OpsKpiModuleProps) {
     [daysWindow, productId, tankId],
   );
 
-  // Build weekly volume trend from filteredBatches
+  // Build weekly volume trend sorted numerically by weekIndex (never lexical label sort!)
   const weeklyTrend = useMemo(() => {
     const minDay = 90 - daysWindow;
     const buckets = new Map<number, { planned: number; actual: number; count: number }>();
     for (const b of summary.filteredBatches) {
-      const weekIdx = Math.max(1, Math.floor((Math.max(b.endDay, minDay) - minDay) / 7) + 1);
-      const prev = buckets.get(weekIdx) ?? { planned: 0, actual: 0, count: 0 };
-      buckets.set(weekIdx, {
+      const weekNum = Math.max(1, Math.floor((Math.max(b.endDay, minDay) - minDay) / 7) + 1);
+      const prev = buckets.get(weekNum) ?? { planned: 0, actual: 0, count: 0 };
+      buckets.set(weekNum, {
         planned: Math.round((prev.planned + b.plannedVolumeBbl) * 10) / 10,
         actual: Math.round((prev.actual + b.actualVolumeBbl) * 10) / 10,
         count: prev.count + 1,
@@ -55,44 +55,80 @@ export function OpsKpiModule({ onBackToPortfolio }: OpsKpiModuleProps) {
     }
     return Array.from(buckets.entries())
       .sort((a, b) => a[0] - b[0])
-      .map(([week, info]) => ({ week: `W${week}`, ...info }));
+      .map(([weekNum, info]) => ({ weekNum, week: `W${weekNum}`, ...info }));
   }, [summary.filteredBatches, daysWindow]);
 
+  const minDay = 90 - daysWindow;
   const whereClauses = [
-    `b.end_day >= ${90 - daysWindow}`,
+    `b.end_day >= ${minDay}`,
     productId !== 'ALL' ? `b.product_id = '${productId}'` : null,
     tankId !== 'ALL' ? `b.tank_id = '${tankId}'` : null,
   ].filter(Boolean);
   const whereSql = whereClauses.join('\n  AND ');
 
-  const kpiSql = `SELECT
+  // JR-04: Pre-aggregate downtime to 1 row per batch BEFORE joining batches so sums/counts never fan out!
+  const kpiSql = `-- PostgreSQL dialect · Illustrative query matching browser calculation
+WITH filtered_batches AS (
+  SELECT b.*
+  FROM batches b
+  WHERE ${whereSql}
+),
+downtime_per_batch AS (
+  SELECT
+    e.batch_id,
+    SUM(e.duration_hours) AS downtime_hours
+  FROM events e
+  WHERE e.event_type = 'Downtime'
+  GROUP BY e.batch_id
+)
+SELECT
   ROUND(100.0 * SUM(b.actual_volume_bbl) / NULLIF(SUM(b.planned_volume_bbl), 0), 1) AS yield_pct,
   ROUND(100.0 * SUM(CASE WHEN b.on_schedule THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS attainment_pct,
-  ROUND(SUM(COALESCE(e.duration_hours, 0)), 1) AS downtime_hours
-FROM batches b
-LEFT JOIN events e
-  ON e.batch_id = b.batch_id AND e.event_type = 'Downtime'
-WHERE ${whereSql};`;
+  ROUND(SUM(COALESCE(d.downtime_hours, 0)), 1) AS downtime_hours
+FROM filtered_batches b
+LEFT JOIN downtime_per_batch d ON d.batch_id = b.batch_id;`;
 
-  const trendSql = `SELECT
-  'W' || (FLOOR((GREATEST(b.end_day, ${90 - daysWindow}) - ${90 - daysWindow}) / 7) + 1) AS week_label,
-  ROUND(SUM(b.planned_volume_bbl), 1) AS planned_bbl,
-  ROUND(SUM(b.actual_volume_bbl), 1) AS actual_bbl
-FROM batches b
-WHERE ${whereSql}
-GROUP BY week_label
-ORDER BY week_label;`;
+  // JR-05: Sort numerically by week_num, format 'W' label last!
+  const trendSql = `-- PostgreSQL dialect · Illustrative query (numeric week_num prevents W10 before W2)
+SELECT
+  'W' || week_num AS week_label,
+  ROUND(SUM(planned_volume_bbl), 1) AS planned_bbl,
+  ROUND(SUM(actual_volume_bbl), 1) AS actual_bbl
+FROM (
+  SELECT
+    (FLOOR((GREATEST(b.end_day, ${minDay}) - ${minDay}) / 7) + 1)::int AS week_num,
+    b.planned_volume_bbl,
+    b.actual_volume_bbl
+  FROM batches b
+  WHERE ${whereSql}
+) t
+GROUP BY week_num
+ORDER BY week_num ASC;`;
 
-  const paretoSql = `SELECT
-  e.category,
-  COUNT(*) AS event_count,
-  ROUND(SUM(e.duration_hours), 1) AS downtime_hours
-FROM events e
-JOIN batches b ON b.batch_id = e.batch_id
-WHERE e.event_type = 'Downtime'
-  AND ${whereSql}
-GROUP BY e.category
-ORDER BY downtime_hours DESC;`;
+  // JR-05: Include cumulative % window calculation
+  const paretoSql = `-- PostgreSQL dialect · Illustrative query with cumulative window %
+WITH by_cause AS (
+  SELECT
+    e.category,
+    COUNT(*) AS event_count,
+    ROUND(SUM(e.duration_hours), 1) AS downtime_hours
+  FROM events e
+  JOIN batches b ON b.batch_id = e.batch_id
+  WHERE e.event_type = 'Downtime'
+    AND ${whereSql}
+  GROUP BY e.category
+)
+SELECT
+  category,
+  event_count,
+  downtime_hours,
+  ROUND(
+    100.0 * SUM(downtime_hours) OVER (ORDER BY downtime_hours DESC, category ASC)
+    / NULLIF(SUM(downtime_hours) OVER (), 0),
+    1
+  ) AS cumulative_pct
+FROM by_cause
+ORDER BY downtime_hours DESC, category ASC;`;
 
   const maxWeekly = Math.max(120, ...weeklyTrend.map((w) => Math.max(w.planned, w.actual)));
   const maxParetoHrs = Math.max(5, ...summary.pareto.map((p) => p.hours));
@@ -104,20 +140,20 @@ ORDER BY downtime_hours DESC;`;
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
+      experienceNote={`Window anchored to synthetic end date ${SHARED_DATASET.endDate}. SQL illustrates browser calculations (PostgreSQL dialect; not executed against a database).`}
       howItWorks={{
         logic: [
-          'Yield = sum(actual_volume_bbl) / sum(planned_volume_bbl) × 100.',
-          'Schedule Attainment = count(on_schedule batches) / count(filtered batches) × 100.',
-          'Tank Utilization = occupied tank-days inside the selected date window / (active tanks × window days) × 100.',
-          'Downtime Pareto groups downtime events linked to the filtered batches, sorted descending with cumulative percentage.',
-          'The "What I’d do next" recommendation is generated strictly by rules evaluating the #1 Pareto category.',
+          'Downtime events are pre-aggregated to one row per batch inside a CTE before joining to batches, preventing one-to-many fan-out double-counting.',
+          'Weekly trend groups and orders by integer `week_num` so W9 always precedes W10.',
+          'Pareto cumulative % uses a running window sum across sorted cause hours.',
+          'The "What I’d do next" panel evaluates rules against the filtered Pareto; empty selections show no recommendation.',
         ],
         assumptions: [
-          'Filters apply consistently across KPIs, charts, SQL previews, recommendation rules, and the batch ledger table.',
-          'Total rows in the ledger table sum exactly to the headline Planned and Actual barrel totals.',
+          `Last ${daysWindow}d counts back from the synthetic dataset end date (${SHARED_DATASET.endDate}).`,
+          'Batch ledger rows reconcile directly to headline Planned and Actual barrel totals.',
         ],
         limits: [
-          'SQL queries are displayed as matching documentation strings; execution happens in TypeScript over the in-memory synthetic dataset.',
+          'SQL snippets are illustrative documentation matching the TypeScript calculation; they do not execute against a live database.',
         ],
       }}
     >
@@ -129,8 +165,9 @@ ORDER BY downtime_hours DESC;`;
               <button
                 key={win}
                 type="button"
+                aria-pressed={daysWindow === win}
                 onClick={() => setDaysWindow(win)}
-                className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer transition-colors ${
+                className={`px-2.5 py-1.5 text-xs font-medium rounded cursor-pointer transition-colors ${
                   daysWindow === win ? 'bg-[#ffc65c] text-[#0e171f]' : 'text-[#9eb1bf] hover:text-[#e8eef2]'
                 }`}
               >
@@ -174,7 +211,7 @@ ORDER BY downtime_hours DESC;`;
         </button>
       </div>
 
-      {/* KPI Cards with inline formulas */}
+      {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
           <div className="text-xs text-[#9eb1bf]">Yield</div>
@@ -191,7 +228,7 @@ ORDER BY downtime_hours DESC;`;
             {summary.totalDowntimeHours.toFixed(1)} hrs
           </div>
           <div className="text-[11px] font-mono text-[#9eb1bf] tabular-nums">
-            SUM(hours) · {summary.downtimeEvents.length} events
+            pre-aggregated · {summary.downtimeEvents.length} events
           </div>
         </div>
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
@@ -200,7 +237,7 @@ ORDER BY downtime_hours DESC;`;
             {summary.scheduleAttainmentPct.toFixed(1)}%
           </div>
           <div className="text-[11px] font-mono text-[#9eb1bf] tabular-nums">
-            on-time / {summary.filteredBatches.length} batches
+            1 row per batch · {summary.filteredBatches.length} batches
           </div>
         </div>
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-1.5">
@@ -222,12 +259,11 @@ ORDER BY downtime_hours DESC;`;
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Weekly Volume Trend */}
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-semibold text-[#e8eef2]">Weekly Output Trend (bbl)</h2>
-              <p className="text-xs text-[#9eb1bf]">Actual volume vs. planned volume</p>
+              <p className="text-xs text-[#9eb1bf]">Sorted numerically by week index (W9 before W10)</p>
             </div>
             <button
               type="button"
@@ -250,7 +286,7 @@ ORDER BY downtime_hours DESC;`;
                   const pH = (w.planned / maxWeekly) * 145;
                   const aH = (w.actual / maxWeekly) * 145;
                   return (
-                    <g key={w.week}>
+                    <g key={w.weekNum}>
                       <rect x={xBase} y={165 - pH} width={barW} height={pH} fill="#4a6172" rx="2" />
                       <rect x={xBase + barW + 2} y={165 - aH} width={barW} height={aH} fill="#7fd6c2" rx="2" />
                       <text x={xBase + barW} y="184" textAnchor="middle" fontSize="10" fill="#9eb1bf" fontFamily="JetBrains Mono, monospace">
@@ -274,7 +310,6 @@ ORDER BY downtime_hours DESC;`;
           )}
         </div>
 
-        {/* Downtime Pareto */}
         <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -322,34 +357,36 @@ ORDER BY downtime_hours DESC;`;
         </div>
       </div>
 
-      {/* What I'd do next (Rule-based recommendation) */}
-      <section className="bg-[#17232e] border border-[#ffc65c]/50 rounded-lg p-5 space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-lg font-semibold text-[#ffc65c]">What I’d do next</h2>
-          <span className="text-xs text-[#9eb1bf]">Rule-based recommendation derived live from filtered data</span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-          <div>
-            <div className="text-xs text-[#9eb1bf] mb-1">Largest loss</div>
-            <p className="text-[#e8eef2] font-medium">{summary.recommendation.largestLoss}</p>
+      {/* Empty selection shows no fabricated recommendation */}
+      {summary.filteredBatches.length > 0 && summary.pareto.length > 0 && (
+        <section className="bg-[#17232e] border border-[#ffc65c]/50 rounded-lg p-5 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold text-[#ffc65c]">What I’d check next</h2>
+            <span className="text-xs text-[#9eb1bf]">Rule-based output from filtered Pareto</span>
           </div>
-          <div>
-            <div className="text-xs text-[#9eb1bf] mb-1">Evidence</div>
-            <p className="text-[#e8eef2]">{summary.recommendation.evidence}</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+            <div>
+              <div className="text-xs text-[#9eb1bf] mb-1">Largest loss</div>
+              <p className="text-[#e8eef2] font-medium">{summary.recommendation.largestLoss}</p>
+            </div>
+            <div>
+              <div className="text-xs text-[#9eb1bf] mb-1">Evidence</div>
+              <p className="text-[#e8eef2]">{summary.recommendation.evidence}</p>
+            </div>
+            <div>
+              <div className="text-xs text-[#9eb1bf] mb-1">Proposed check</div>
+              <p className="text-[#7fd6c2]">{summary.recommendation.proposedTest}</p>
+            </div>
           </div>
-          <div>
-            <div className="text-xs text-[#9eb1bf] mb-1">Proposed test</div>
-            <p className="text-[#7fd6c2]">{summary.recommendation.proposedTest}</p>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Underlying Rows Matching Totals */}
+      {/* Underlying Batch Rows */}
       <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-[#4a6172]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-medium text-[#e8eef2]">Underlying Batch Rows ({summary.filteredBatches.length})</span>
           <span className="font-mono tabular-nums text-[#9eb1bf]">
-            Totals check: Planned {summary.totalPlannedBbl} bbl · Actual {summary.totalActualBbl} bbl
+            Reconciled totals: Planned {summary.totalPlannedBbl} bbl · Actual {summary.totalActualBbl} bbl
           </span>
         </div>
         <div className="overflow-x-auto max-h-[300px] overflow-y-auto">

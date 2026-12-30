@@ -76,7 +76,7 @@ interface CellarControlsModuleProps {
 
 export function CellarControlsModule({ onBackToPortfolio }: CellarControlsModuleProps) {
   const meta = PORTFOLIO_MODULES.find((m) => m.id === 'cellar-controls')!;
-  const [shellTab, setShellTab] = useState<ShellTab>('overview');
+  const [shellTab, setShellTab] = useState<ShellTab>('demo');
   const [tanks, setTanks] = useState<CellarTank[]>(createInitialTanks);
   const [selectedTankId, setSelectedTankId] = useState<string>('FV-02');
 
@@ -85,7 +85,6 @@ export function CellarControlsModule({ onBackToPortfolio }: CellarControlsModule
     setSelectedTankId('FV-02');
   };
 
-  // Gentle simulated process tick for Auto mode tanks
   useEffect(() => {
     const id = window.setInterval(() => {
       setTanks((prev) =>
@@ -114,7 +113,7 @@ export function CellarControlsModule({ onBackToPortfolio }: CellarControlsModule
           const effectiveCooling =
             t.fault === 'failed_sensor'
               ? 0
-              : (nextLower * 0.008 + (t.fillPct > 65 ? nextUpper * 0.006 : 0));
+              : nextLower * 0.008 + (t.fillPct > 65 ? nextUpper * 0.006 : 0);
           const drift = 0.08;
           const nextTemp = Math.round(Math.max(31, Math.min(72, t.tempF - effectiveCooling + drift)) * 10) / 10;
 
@@ -165,6 +164,13 @@ export function CellarControlsModule({ onBackToPortfolio }: CellarControlsModule
     }));
   };
 
+  // Requested vs observed physical valve state distinction
+  const observedLower = active.fault === 'reversed_signal' ? active.upperValvePct : active.lowerValvePct;
+  const observedUpper = active.fault === 'reversed_signal' ? active.lowerValvePct : active.upperValvePct;
+
+  const activeConditions = active.alarms.filter((a) => a.conditionActive);
+  const alarmHistory = active.alarms.filter((a) => !a.conditionActive);
+
   const activeStRule = `(* ILLUSTRATION ONLY — NOT REAL PLC CODE *)
 PROGRAM Tank_${active.id.replace('-', '_')}
   // Active State: ${active.state} | Mode: ${active.mode}
@@ -190,20 +196,19 @@ END_PROGRAM`;
       onTabChange={setShellTab}
       onBackToPortfolio={onBackToPortfolio}
       onReset={handleReset}
-      simulatedBadge="Simulated PLC / Cellar loop"
+      experienceNote="Built from operator judgment and PLC diagnostics (not PLC authorship). Acknowledging an alarm never clears the underlying condition; clearing a fault moves it to Returned-to-Normal history."
+      simulatedBadge="Simulated PLC / Cellar model"
       howItWorks={{
         logic: [
-          'Three fermenters run a 1.5-second simulated loop computing cooling demand from (Temp − Setpoint).',
-          'Safety interlocks block unsafe state transitions (e.g., IL-01 blocks Fill during Clean; IL-02 blocks Empty directly from Ferment; IL-03 blocks Clean during Fill).',
-          'Injecting a Failed Sensor fault immediately overrides both cooling valves to 0% (fail-safe) and blocks manual reopening until the fault clears.',
-          'Every injected fault raises an acknowledgeable alarm.',
+          'Separates four alarm states: Active Condition (unacked), Active Condition (acked — still faulted!), Returned-to-Normal (unacked latch), and Acknowledged History.',
+          'Displays requested valve output separately from simulated physical/observed valve position so reversed signals are immediately visible.',
+          'Injecting Failed Sensor forces both cooling valves to 0% (fail-safe) and blocks manual reopening until cleared.',
         ],
         assumptions: [
-          'Structured-text code in the Logic View is a simplified illustration matching the active React state, not real deployable PLC code.',
+          'Structured-text code is an illustration matching this browser model, not real deployable PLC code.',
         ],
         limits: [
-          'Not connected to physical hardware, OPC UA, or industrial fieldbuses.',
-          'Thermal response is scaled for quick interactive demonstration.',
+          'Simulated thermal response belongs strictly to this browser model and does not represent live hardware.',
         ],
       }}
     >
@@ -211,7 +216,8 @@ END_PROGRAM`;
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {tanks.map((t) => {
           const isSelected = t.id === active.id;
-          const unacked = t.alarms.filter((a) => !a.acknowledged).length;
+          const activeCnt = t.alarms.filter((a) => a.conditionActive).length;
+          const unackedReturned = t.alarms.filter((a) => !a.conditionActive && !a.acknowledged).length;
           return (
             <button
               key={t.id}
@@ -227,8 +233,16 @@ END_PROGRAM`;
                   <div className="text-xs text-[#9eb1bf]">{t.productName} · {t.state}</div>
                 </div>
                 <StatusLabel
-                  tone={unacked > 0 || t.fault !== 'none' ? 'error' : 'ok'}
-                  label={t.fault === 'lost_comm' ? 'Comm Lost' : unacked > 0 ? `${unacked} Alarm` : t.mode}
+                  tone={activeCnt > 0 || t.fault !== 'none' ? 'error' : unackedReturned > 0 ? 'warn' : 'ok'}
+                  label={
+                    t.fault === 'lost_comm'
+                      ? 'Comm Lost'
+                      : activeCnt > 0
+                        ? 'Condition Active'
+                        : unackedReturned > 0
+                          ? 'Returned (unack)'
+                          : t.mode
+                  }
                 />
               </div>
 
@@ -240,11 +254,11 @@ END_PROGRAM`;
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[#9eb1bf] font-sans">Lower Vlv</div>
+                  <div className="text-[10px] text-[#9eb1bf] font-sans">Lower Req</div>
                   <div className="text-[#7fd6c2] font-semibold">{t.lowerValvePct}%</div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[#9eb1bf] font-sans">Upper Vlv</div>
+                  <div className="text-[10px] text-[#9eb1bf] font-sans">Upper Req</div>
                   <div className="text-[#ffc65c] font-semibold">{t.upperValvePct}%</div>
                 </div>
               </div>
@@ -253,20 +267,20 @@ END_PROGRAM`;
         })}
       </div>
 
-      {/* Faceplate + Sequence + Fault Injection + Logic View */}
+      {/* Faceplate + Alarms + Logic */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Faceplate */}
         <div className="lg:col-span-6 bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-xl font-semibold text-[#e8eef2]">Faceplate: {active.id}</h2>
-              <p className="text-xs text-[#9eb1bf]">Simulated control panel · {active.productName} ({active.fillPct}% fill)</p>
+              <p className="text-xs text-[#9eb1bf]">Simulated model · {active.productName} ({active.fillPct}% fill)</p>
             </div>
             <div className="flex items-center gap-1 bg-[#0e171f] p-1 rounded-md border border-[#4a6172]/50">
               {(['Auto', 'Manual'] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={active.mode === m}
                   onClick={() => updateActiveTank((t) => ({ ...t, mode: m, lastBlockReason: null }))}
                   className={`px-3 py-1 text-xs font-medium rounded cursor-pointer transition-colors ${
                     active.mode === m ? 'bg-[#7fd6c2] text-[#0e171f]' : 'text-[#9eb1bf] hover:text-[#e8eef2]'
@@ -285,7 +299,35 @@ END_PROGRAM`;
             </div>
           )}
 
-          {/* Setpoint */}
+          {/* Requested vs Observed table */}
+          <div className="bg-[#0e171f] border border-[#4a6172]/40 rounded-md p-3">
+            <table className="w-full text-xs font-mono tabular-nums">
+              <thead>
+                <tr className="text-[#9eb1bf] font-sans border-b border-[#4a6172]/30">
+                  <th className="pb-1.5 text-left font-medium">Cooling Zone</th>
+                  <th className="pb-1.5 text-right font-medium">Requested (PLC)</th>
+                  <th className="pb-1.5 text-right font-medium">Observed (Model)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="pt-1.5 text-[#e8eef2]">Lower Jacket</td>
+                  <td className="pt-1.5 text-right text-[#7fd6c2]">{active.lowerValvePct}%</td>
+                  <td className={`pt-1.5 text-right font-semibold ${observedLower !== active.lowerValvePct ? 'text-[#f08080]' : 'text-[#7fd6c2]'}`}>
+                    {active.fault === 'lost_comm' ? 'UNKNOWN' : `${observedLower}%`}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="pt-1 text-[#e8eef2]">Upper Jacket</td>
+                  <td className="pt-1 text-right text-[#ffc65c]">{active.upperValvePct}%</td>
+                  <td className={`pt-1 text-right font-semibold ${observedUpper !== active.upperValvePct ? 'text-[#f08080]' : 'text-[#ffc65c]'}`}>
+                    {active.fault === 'lost_comm' ? 'UNKNOWN' : `${observedUpper}%`}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
           <label className="block space-y-1.5 text-xs">
             <div className="flex justify-between">
               <span className="text-[#9eb1bf]">Temperature setpoint</span>
@@ -302,11 +344,10 @@ END_PROGRAM`;
             />
           </label>
 
-          {/* Manual valve controls */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <label className="space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-[#9eb1bf]">Lower jacket valve</span>
+                <span className="text-[#9eb1bf]">Lower valve (Manual)</span>
                 <span className="font-mono tabular-nums text-[#e8eef2]">{active.lowerValvePct}%</span>
               </div>
               <input
@@ -321,7 +362,7 @@ END_PROGRAM`;
             </label>
             <label className="space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-[#9eb1bf]">Upper jacket valve</span>
+                <span className="text-[#9eb1bf]">Upper valve (Manual)</span>
                 <span className="font-mono tabular-nums text-[#e8eef2]">{active.upperValvePct}%</span>
               </div>
               <input
@@ -336,7 +377,6 @@ END_PROGRAM`;
             </label>
           </div>
 
-          {/* State sequence */}
           <div className="space-y-2 pt-2 border-t border-[#4a6172]/30">
             <div className="text-xs font-medium text-[#9eb1bf]">State sequence (interlocks enforced)</div>
             <div className="flex flex-wrap gap-1.5">
@@ -357,13 +397,12 @@ END_PROGRAM`;
             </div>
           </div>
 
-          {/* Fault injection */}
           <div className="space-y-2 pt-2 border-t border-[#4a6172]/30">
             <div className="text-xs font-medium text-[#9eb1bf]">Fault injection ({active.id})</div>
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: 'none', label: 'Clear fault' },
+                  { id: 'none', label: 'Clear condition' },
                   { id: 'stuck_valve', label: 'Stuck valve' },
                   { id: 'failed_sensor', label: 'Failed sensor' },
                   { id: 'reversed_signal', label: 'Reversed signal' },
@@ -389,7 +428,7 @@ END_PROGRAM`;
           </div>
         </div>
 
-        {/* Logic View + Alarms */}
+        {/* Logic View + Separated Active Alarms vs History */}
         <div className="lg:col-span-6 space-y-5">
           <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -401,39 +440,69 @@ END_PROGRAM`;
             </pre>
           </div>
 
-          <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-3">
+          <div className="bg-[#17232e] border border-[#4a6172]/60 rounded-lg p-5 space-y-4">
             <div className="flex items-center gap-2">
               <Bell className="h-4 w-4 text-[#ffc65c]" aria-hidden="true" />
-              <h2 className="font-display text-base font-semibold text-[#e8eef2]">Alarms ({active.id})</h2>
+              <h2 className="font-display text-base font-semibold text-[#e8eef2]">Active Conditions vs. Alarm History</h2>
             </div>
-            {active.alarms.length === 0 ? (
-              <p className="text-xs text-[#9eb1bf]">No alarms raised on {active.id}. Inject a fault to test alarm handling.</p>
-            ) : (
-              <ul className="space-y-2 text-xs">
-                {active.alarms.map((alm) => (
-                  <li
-                    key={alm.id}
-                    className="bg-[#0e171f] border border-[#4a6172]/40 rounded-md p-3 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div className="space-y-0.5">
-                      <StatusLabel
-                        tone={alm.acknowledged ? 'neutral' : 'error'}
-                        label={alm.acknowledged ? 'Acknowledged' : 'Active alarm'}
-                      />
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-medium text-[#9eb1bf]">Active condition ({activeConditions.length})</div>
+              {activeConditions.length === 0 ? (
+                <p className="text-xs text-[#9eb1bf]">No active fault condition on {active.id}.</p>
+              ) : (
+                <ul className="space-y-2 text-xs">
+                  {activeConditions.map((alm) => (
+                    <li key={alm.id} className="bg-[#0e171f] border border-[#f08080]/50 rounded-md p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <StatusLabel
+                          tone={alm.acknowledged ? 'warn' : 'error'}
+                          label={alm.acknowledged ? 'Active · Acknowledged (fault persists)' : 'Active · Unacknowledged'}
+                        />
+                        {!alm.acknowledged && (
+                          <button
+                            type="button"
+                            onClick={() => ackAlarm(alm.id)}
+                            className="px-2.5 py-1 text-xs font-medium rounded border border-[#ffc65c] text-[#ffc65c] hover:bg-[#ffc65c] hover:text-[#0e171f] cursor-pointer"
+                          >
+                            Acknowledge
+                          </button>
+                        )}
+                      </div>
                       <p className="text-[#e8eef2]">{alm.text}</p>
-                    </div>
-                    {!alm.acknowledged && (
-                      <button
-                        type="button"
-                        onClick={() => ackAlarm(alm.id)}
-                        className="px-3 py-1 text-xs font-medium rounded border border-[#ffc65c] text-[#ffc65c] hover:bg-[#ffc65c] hover:text-[#0e171f] cursor-pointer whitespace-nowrap"
-                      >
-                        Acknowledge
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                      <p className="text-[#7fd6c2]"><span className="text-[#9eb1bf]">Next operator check:</span> {alm.nextCheck}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {alarmHistory.length > 0 && (
+              <div className="space-y-2 pt-3 border-t border-[#4a6172]/30">
+                <div className="text-[11px] font-medium text-[#9eb1bf]">Returned-to-normal / history ({alarmHistory.length})</div>
+                <ul className="space-y-2 text-xs">
+                  {alarmHistory.map((alm) => (
+                    <li key={alm.id} className="bg-[#0e171f] border border-[#4a6172]/40 rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <StatusLabel
+                          tone={alm.acknowledged ? 'neutral' : 'warn'}
+                          label={alm.acknowledged ? 'Returned · Acked (history)' : 'Returned to normal · Unacked'}
+                        />
+                        <p className="text-[#9eb1bf]">{alm.text}</p>
+                      </div>
+                      {!alm.acknowledged && (
+                        <button
+                          type="button"
+                          onClick={() => ackAlarm(alm.id)}
+                          className="px-2.5 py-1 text-xs font-medium rounded border border-[#4a6172] text-[#e8eef2] hover:border-[#7fd6c2] cursor-pointer"
+                        >
+                          Acknowledge
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         </div>
